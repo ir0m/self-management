@@ -1,0 +1,25 @@
+[project]
+name = "journal"
+version = "0.1.0"
+description = "A simple self-hosted diary, daily planner, study tracker, and AI reflection companion"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+  "alembic>=1.14,<2",
+  "fastapi>=0.115,<1",
+  "httpx2>=2.16,<3",
+  "itsdangerous>=2.2,<3",
+  "pydantic-settings>=2.7,<3",
+  "sqlalchemy>=2.0,<3",
+  "uvicorn>=0.34,<1",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.uv]
+package = false

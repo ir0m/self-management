@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Runs backend tests, frontend TypeScript check, production build, and optional browser smoke test (`--ui`).
+set -uo pipefail
+
+root=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) || root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+artifacts="${JOURNAL_CHECK_ARTIFACTS:-}"
+mode=check
+case "${1:-}" in
+  "") ;;
+  --ui) mode=ui ;;
+  *) echo "usage: scripts/check [--ui]" >&2; exit 64 ;;
+esac
+
+while IFS= read -r name; do unset "$name"; done < <(compgen -e | grep '^JOURNAL_')
+export PYTHONDONTWRITEBYTECODE=1
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+started=$SECONDS
+step() { printf '\n== %s\n' "$1"; }
+fail() { printf '\nNG: %s (%ss)\n' "$1" "$((SECONDS - started))"; exit 1; }
+
+step "pytest"
+(cd "$root" && JOURNAL_DATA_DIR="$work/data" uv run --locked python -m pytest -q -x -p no:cacheprovider) || fail "pytest"
+
+step "web: type check and build"
+node_bin=$(command -v node || true)
+if [ -z "$node_bin" ]; then
+  node_bin=$(ls -d "$HOME"/.nvm/versions/node/v*/bin/node "$HOME"/.local/opt/node-v*/bin/node 2>/dev/null | sort -V | tail -n 1)
+fi
+[ -n "$node_bin" ] && [ -x "$node_bin" ] || fail "Node.js が見つかりません（22 以降が必要）"
+export PATH="$(dirname "$node_bin"):$PATH"
+
+(cd "$root/web" && node_modules/.bin/tsc -p tsconfig.json) || fail "TypeScript の型検査"
+(cd "$root/web" && node_modules/.bin/vite build --outDir "$work/dist" --emptyOutDir --logLevel error) || fail "画面のビルド"
+
+if [ "$mode" = ui ]; then
+  step "browser smoke test"
+  [ -n "$artifacts" ] || artifacts=$(mktemp -d -t journal-check-ui-XXXXXX)
+  (cd "$root" && uv run --with playwright==1.56.0 python tests/browser_smoke.py "$artifacts" --dist "$work/dist") ||
+    fail "ブラウザ確認（記録: $artifacts）"
+  echo "スクリーンショット: $artifacts"
+fi
+
+printf '\nOK: scripts/check が通りました（%ss）\n' "$((SECONDS - started))"

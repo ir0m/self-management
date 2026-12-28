@@ -1,16 +1,13 @@
-# 日々の手帳 (self-management) as a systemd user service (no root needed).
-#   cp deploy/systemd/self-management.service ~/.config/systemd/user/
-#   systemctl --user daemon-reload && systemctl --user enable --now self-management
-# Logs: journalctl --user -u self-management
 [Unit]
 Description=Self-Management Journal (Self-hosted Diary & Planner)
 After=network-online.target
 
 [Service]
-WorkingDirectory=%h/dev/self-management
+WorkingDirectory=%h/dev/core/self-management
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=JOURNAL_DATA_DIR=%h/data/self-management
 EnvironmentFile=%h/.config/irom/journal.env
-ExecStart=%h/dev/self-management/.venv/bin/python -m journal
+ExecStart=%h/dev/core/self-management/.venv/bin/python -m journal
 Restart=on-failure
 RestartSec=5
 UMask=0077

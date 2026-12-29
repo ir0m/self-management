@@ -95,7 +95,7 @@ def run_smoke(artifacts: Path, dist: Path) -> None:
                 page.get_by_placeholder("自由に書いてください（Markdown対応：# 見出し、- 箇条書き など）").fill(
                     "## 今日のメモ\n- シンプルな手帳を自分で育てていくのが楽しい"
                 )
-                page.get_by_placeholder("日中の気づきや思いつきをサッと記録…").fill("夕方に15分散歩して頭をリセットした")
+                page.get_by_placeholder("日中の気づきやSNS・プロダクト案をサッと記録…").fill("夕方に15分散歩して頭をリセットした")
                 page.get_by_role("button", name="記録", exact=True).click()
                 page.get_by_text("夕方に15分散歩して頭をリセットした").wait_for()
 
@@ -126,6 +126,11 @@ def run_smoke(artifacts: Path, dist: Path) -> None:
                 page.get_by_text("毎日日記を100日続ける").wait_for()
                 assert page.get_by_placeholder("例：英語リーディング毎日30分 / TypeScript設計の復習").input_value() == "FastAPIとReactで個人ツールを作る"
                 page.screenshot(path=str(artifacts / "03-desktop-plan.png"), full_page=True)
+
+                # Stock tab
+                page.get_by_role("button", name="ネタ帳", exact=True).click()
+                page.get_by_text("ネタ帳（プロダクト案・SNS・気づき）").wait_for(timeout=10000)
+                page.screenshot(path=str(artifacts / "03b-desktop-stock.png"), full_page=True)
 
                 # Review tab: KPT & AI weekly feedback
                 page.get_by_role("button", name="振り返り", exact=True).click()

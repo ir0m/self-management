@@ -180,6 +180,25 @@ export interface SearchResult {
   snippet: string
 }
 
+export interface StudySummary {
+  available: boolean
+  updated_at: number | null
+  total_done: number
+  total_review: number
+  sections: Array<{ id: string; label: string; done: number; review: number }>
+}
+
+export interface StockFormatResponse {
+  target: 'sns' | 'article'
+  formatted_md?: string
+  title?: string
+  summary?: string
+  category?: 'dev' | 'study' | 'memo'
+  body_md?: string
+  provider: string
+  model: string
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -325,6 +344,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+  formatStockMemo: (body: { memo_id?: number; content: string; target: 'sns' | 'article'; mark_drafted?: boolean }) =>
+    request<StockFormatResponse>('/api/ai/stock/format', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  studySummary: () => request<StudySummary>('/api/study-summary'),
 
   search: (q: string) => request<{ query: string; results: SearchResult[] }>(`/api/search?q=${encodeURIComponent(q)}`),
 }

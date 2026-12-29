@@ -489,3 +489,85 @@ async def generate_weekly_feedback(
     session.commit()
 
     return {"week_key": week_key, "ai_feedback_md": feedback_md, "provider": provider.id, "model": model_id}
+
+
+class FormatStockBody(BaseModel):
+    memo_id: int | None = None
+    content: str = Field(min_length=1, max_length=8000)
+    target: Literal["sns", "article"] = "sns"
+    mark_drafted: bool = False
+    provider: str | None = None
+    model: str | None = None
+
+
+@router.post("/ai/stock/format")
+async def format_stock_memo(
+    body: FormatStockBody,
+    request: Request,
+    session: Session = Depends(db),
+) -> dict[str, Any]:
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="整形する本文を入力してください。")
+    registry: Registry = request.app.state.registry
+    pref = load_ai_preference(session)
+    resolved = await registry.resolve_default(
+        body.provider or pref["provider"] or None,
+        body.model or pref["model"] or None,
+    )
+    if resolved is None:
+        raise HTTPException(status_code=503, detail="AIプロバイダが未設定です。")
+    provider, model_id = resolved
+
+    if body.target == "article":
+        system = (
+            "ユーザーのネタ帳メモをもとに、個人ポートフォリオ用の日本語 Markdown 記事ドラフトを作成してください。\n"
+            "煽り文句や AI っぽい定型表現は避け、背景・工夫・学びを簡潔に整理してください。\n"
+            '必ず次の JSON 形式のみで出力してください: {"title": "記事タイトル", "summary": "1〜2文の要約", '
+            '"category": "dev または study または memo", "body_md": "## 背景\\n..."}'
+        )
+    else:
+        system = (
+            "ユーザーのネタ帳メモを、開発進捗や気づき・アンケートとして投稿しやすい自然な日本語 SNS 投稿文に整形してください。\n"
+            "絵文字の多用や誇張は避け、140〜240文字程度で「標準案」と「問いかけ案」の 2 案を Markdown で返してください。"
+        )
+    try:
+        raw = await collect_text(
+            provider,
+            ChatRequest(model=model_id, messages=[{"role": "user", "content": body.content.strip()}], system=system),
+        )
+    except ProviderError as exc:
+        raise HTTPException(status_code=502, detail=exc.message or str(exc)) from exc
+
+    if body.mark_drafted and body.memo_id is not None:
+        memo = session.get(QuickMemo, body.memo_id)
+        if memo is not None:
+            memo.status = "drafted"
+            session.commit()
+
+    if body.target == "article":
+        parsed = extract_json_object(raw)
+        if parsed:
+            cat = str(parsed.get("category") or "dev")
+            if cat not in ("dev", "study", "memo"):
+                cat = "dev"
+            return {
+                "target": "article",
+                "title": str(parsed.get("title") or "").strip(),
+                "summary": str(parsed.get("summary") or "").strip(),
+                "category": cat,
+                "body_md": str(parsed.get("body_md") or raw).strip(),
+                "provider": provider.id,
+                "model": model_id,
+            }
+        return {
+            "target": "article",
+            "title": body.content.strip().splitlines()[0][:80],
+            "summary": "",
+            "category": "dev",
+            "body_md": raw.strip(),
+            "provider": provider.id,
+            "model": model_id,
+        }
+
+    return {"target": "sns", "formatted_md": raw.strip(), "provider": provider.id, "model": model_id}

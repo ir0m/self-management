@@ -2,36 +2,34 @@
 @import "./irom-ui.css";
 @import "tailwindcss";
 
-@theme {
-  --color-bg: #fafaf8;
-  --color-surface: #ffffff;
-  --color-raised: #f1f1ec;
-  --color-border: #e4e3dc;
-  --color-fg: #1b1d1c;
-  --color-muted: #666a67;
-  --color-accent: #2f5d50;
-  --color-accent-fg: #ffffff;
-  --color-ok: #15803d;
-  --color-warn: #b45309;
-  --color-danger: #b91c1c;
-  --font-sans: "Inter", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, monospace;
+:root {
+  --journal-ok: #15803d;
+  --journal-warn: #b45309;
+  --journal-danger: #b91c1c;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-bg: #0f1115;
-    --color-surface: #161920;
-    --color-raised: #1f242e;
-    --color-border: #2a303c;
-    --color-fg: #eceee9;
-    --color-muted: #939aa6;
-    --color-accent: #52a38a;
-    --color-accent-fg: #0b110f;
-    --color-ok: #4ade80;
-    --color-warn: #fbbf24;
-    --color-danger: #f87171;
+    --journal-ok: #4ade80;
+    --journal-warn: #fbbf24;
+    --journal-danger: #f87171;
   }
+}
+
+@theme inline {
+  --color-bg: var(--irom-bg);
+  --color-surface: var(--irom-surface);
+  --color-raised: var(--irom-raised);
+  --color-border: var(--irom-border);
+  --color-fg: var(--irom-fg);
+  --color-muted: var(--irom-muted);
+  --color-accent: var(--irom-accent);
+  --color-accent-fg: var(--irom-accent-fg);
+  --color-ok: var(--journal-ok);
+  --color-warn: var(--journal-warn);
+  --color-danger: var(--journal-danger);
+  --font-sans: "Inter", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, monospace;
 }
 
 html,

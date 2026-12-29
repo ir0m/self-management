@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
-from .api import ai, export, planning, tasks, today
+from .api import ai, export, planning, study, tasks, today
 from .auth import Auth, ProxyGate, OriginCheck, SecurityHeaders, require_user
 from .auth import router as auth_router
 from .config import ROOT, Settings, get_settings
@@ -92,7 +92,7 @@ def create_app(
     app.include_router(health)
     app.include_router(auth_router)
     signed_in = [Depends(require_user)]
-    for router in (today.router, tasks.router, planning.router, ai.router, export.router):
+    for router in (today.router, tasks.router, planning.router, ai.router, export.router, study.router):
         app.include_router(router, dependencies=signed_in)
     mount_web(app, web_dist)
     return app

@@ -220,3 +220,41 @@ def test_dev_inshi_categories_and_sns_stock(client):
     updated = client.patch(f"/api/memos/{m2['id']}", json={"status": "published"}).json()
     assert updated["status"] == "published"
     assert client.get("/api/memos", params={"kind": "poll", "status": "stock"}).json() == []
+
+
+def test_study_summary_and_stock_ai_format(client, tmp_path, monkeypatch):
+    import json
+
+    # Missing progress.json -> available False
+    monkeypatch.setenv("STUDY_DATA_DIR", str(tmp_path / "missing-study"))
+    res = client.get("/api/study-summary")
+    assert res.status_code == 200 and res.json()["available"] is False
+
+    # Existing progress.json -> aggregated read-only
+    study_dir = tmp_path / "study"
+    study_dir.mkdir()
+    (study_dir / "progress.json").write_text(
+        json.dumps(
+            {
+                "updated_at": 1700000000000,
+                "items": {
+                    "v2:drill:m1#1.1": "done",
+                    "v2:drill:m1#1.2": "review",
+                    "past#H21-P1": "done",
+                    "v2:research:1-1#1.1": "done",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STUDY_DATA_DIR", str(study_dir))
+    summary = client.get("/api/study-summary").json()
+    assert summary["available"] is True
+    assert summary["total_done"] == 3
+    assert summary["total_review"] == 1
+
+    # Stock AI formatting (SNS & Article)
+    sns = client.post("/api/ai/stock/format", json={"content": "テーマ統一を進めた", "target": "sns"})
+    assert sns.status_code == 200 and sns.json()["target"] == "sns"
+    art = client.post("/api/ai/stock/format", json={"content": "ポートフォリオを静的書き出し対応", "target": "article"})
+    assert art.status_code == 200 and art.json()["target"] == "article" and art.json()["body_md"]

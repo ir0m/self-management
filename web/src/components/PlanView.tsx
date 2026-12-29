@@ -1,4 +1,4 @@
-import { OmniLink } from './OmniLink'
+import { defaultStudyOrigin, OmniLink } from './OmniLink'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BookMarked,
@@ -7,18 +7,26 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  ExternalLink,
+  GraduationCap,
   Inbox,
   Plus,
   Target,
   Trash2,
 } from 'lucide-react'
-import { api, type Goal, type Task, type WeekPayload } from '../api'
+import { api, type Goal, type StudySummary, type Task, type TaskCategory, type WeekPayload } from '../api'
 import { shiftWeekKey, todayISO } from '../dates'
 
 const HORIZON_LABEL: Record<Goal['horizon'], string> = {
   year: '年間',
   quarter: '四半期',
   month: '月間',
+}
+
+const CAT_META: Record<TaskCategory, { label: string; tone: string }> = {
+  dev: { label: '開発', tone: 'bg-accent/15 text-accent' },
+  inshi: { label: '院試', tone: 'bg-warn/15 text-warn' },
+  life: { label: '生活', tone: 'bg-raised text-muted' },
 }
 
 export function PlanView({
@@ -33,6 +41,7 @@ export function PlanView({
   const [week, setWeek] = useState<WeekPayload | null>(null)
   const [goals, setGoals] = useState<Goal[]>([])
   const [inboxTasks, setInboxTasks] = useState<Task[]>([])
+  const [studySummary, setStudySummary] = useState<StudySummary | null>(null)
   const [saveLabel, setSaveLabel] = useState('')
 
   // Editable weekly plan fields
@@ -43,7 +52,10 @@ export function PlanView({
 
   // Quick add forms
   const [weekTaskTitle, setWeekTaskTitle] = useState('')
+  const [weekTaskCategory, setWeekTaskCategory] = useState<TaskCategory>('dev')
+  const [weekTaskFilter, setWeekTaskFilter] = useState<TaskCategory | 'all'>('all')
   const [inboxTitle, setInboxTitle] = useState('')
+  const [inboxCategory, setInboxCategory] = useState<TaskCategory>('dev')
   const [goalFormOpen, setGoalFormOpen] = useState(false)
   const [goalTitle, setGoalTitle] = useState('')
   const [goalHorizon, setGoalHorizon] = useState<Goal['horizon']>('quarter')
@@ -56,10 +68,11 @@ export function PlanView({
   >({})
 
   const loadAll = useCallback(async () => {
-    const [w, g, inbox] = await Promise.all([
+    const [w, g, inbox, st] = await Promise.all([
       api.getWeek(weekKey),
       api.listGoals(),
       api.listTasks({ inbox: true }),
+      api.studySummary().catch(() => null),
     ])
     setWeek(w)
     setFocusTheme(w.plan.focus_theme)
@@ -68,6 +81,7 @@ export function PlanView({
     setLoggedMinutes(w.plan.logged_minutes)
     setGoals(g)
     setInboxTasks(inbox)
+    setStudySummary(st)
   }, [weekKey])
 
   useEffect(() => {
@@ -120,7 +134,7 @@ export function PlanView({
   const handleAddWeekTask = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!weekTaskTitle.trim()) return
-    const created = await api.createTask({ title: weekTaskTitle.trim(), week_key: weekKey })
+    const created = await api.createTask({ title: weekTaskTitle.trim(), category: weekTaskCategory, week_key: weekKey })
     setWeek((prev) => (prev ? { ...prev, tasks: [...prev.tasks, created] } : prev))
     setWeekTaskTitle('')
   }
@@ -158,7 +172,7 @@ export function PlanView({
   const handleAddInbox = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!inboxTitle.trim()) return
-    const created = await api.createTask({ title: inboxTitle.trim() })
+    const created = await api.createTask({ title: inboxTitle.trim(), category: inboxCategory })
     setInboxTasks((prev) => [...prev, created])
     setInboxTitle('')
   }
@@ -326,9 +340,36 @@ export function PlanView({
           </div>
 
           {/* Weekly Study Tasks */}
-          <div className="space-y-2.5">
-            <h3 className="text-xs font-semibold text-muted">今週の学習・実行タスク</h3>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-muted">今週の学習・実行タスク</h3>
+              <div className="flex gap-1" role="group" aria-label="週次タスク絞り込み">
+                {(['all', 'dev', 'inshi', 'life'] as const).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={weekTaskFilter === c}
+                    onClick={() => setWeekTaskFilter(c)}
+                    className={`rounded-md border px-2 py-0.5 text-[11px] ${
+                      weekTaskFilter === c ? 'border-accent bg-accent/10 font-semibold text-accent' : 'border-border bg-bg text-muted'
+                    }`}
+                  >
+                    {c === 'all' ? 'すべて' : CAT_META[c].label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <form onSubmit={handleAddWeekTask} className="flex gap-2">
+              <select
+                aria-label="週次タスクカテゴリ"
+                value={weekTaskCategory}
+                onChange={(e) => setWeekTaskCategory(e.target.value as TaskCategory)}
+                className="rounded-xl border border-border bg-bg px-2.5 py-2 text-xs text-fg"
+              >
+                <option value="dev">開発</option>
+                <option value="inshi">院試</option>
+                <option value="life">生活</option>
+              </select>
               <input
                 value={weekTaskTitle}
                 onChange={(e) => setWeekTaskTitle(e.target.value)}
@@ -345,63 +386,99 @@ export function PlanView({
               </button>
             </form>
             <div className="space-y-1.5">
-              {(week?.tasks ?? []).map((task) => {
-                const done = task.status === 'done'
-                return (
-                  <div
-                    key={task.id}
-                    className="group flex items-center justify-between gap-2 rounded-xl border border-border bg-bg px-3 py-2 text-sm"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleToggleTask(task, 'week')}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              {(week?.tasks ?? [])
+                .filter((t) => weekTaskFilter === 'all' || (t.category || 'dev') === weekTaskFilter)
+                .map((task) => {
+                  const done = task.status === 'done'
+                  const cat = task.category || 'dev'
+                  return (
+                    <div
+                      key={task.id}
+                      className="group flex items-center justify-between gap-2 rounded-xl border border-border bg-bg px-3 py-2 text-sm"
                     >
-                      {done ? (
-                        <CheckCircle2 className="h-4 w-4 shrink-0 text-ok" />
-                      ) : (
-                        <Circle className="h-4 w-4 shrink-0 text-muted" />
-                      )}
-                      <span className={`truncate ${done ? 'text-muted line-through' : 'text-fg'}`}>
-                        {task.title}
-                      </span>
-                      {task.scheduled_date && (
-                        <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                          {task.scheduled_date.slice(5)}
-                        </span>
-                      )}
-                    </button>
-                    <OmniLink task={task} />
-                    <div className="flex items-center gap-1">
-                      {!done && !task.scheduled_date && (
-                        <button
-                          type="button"
-                          onClick={() => handleScheduleToday(task)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] text-muted hover:text-accent"
-                          title="今日のToDoに割り当てる"
-                        >
-                          <CalendarPlus className="h-3 w-3" />
-                          <span>今日へ</span>
-                        </button>
-                      )}
                       <button
                         type="button"
-                        onClick={() => handleDeleteTask(task.id, 'week')}
-                        className="rounded p-1 text-muted opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
-                        aria-label="削除"
+                        onClick={() => handleToggleTask(task, 'week')}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {done ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-ok" />
+                        ) : (
+                          <Circle className="h-4 w-4 shrink-0 text-muted" />
+                        )}
+                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${CAT_META[cat].tone}`}>
+                          {CAT_META[cat].label}
+                        </span>
+                        <span className={`truncate ${done ? 'text-muted line-through' : 'text-fg'}`}>
+                          {task.title}
+                        </span>
+                        {task.scheduled_date && (
+                          <span className="ir-num shrink-0 rounded bg-raised px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                            {task.scheduled_date.slice(5)}
+                          </span>
+                        )}
                       </button>
+                      <OmniLink task={task} />
+                      <div className="flex items-center gap-1">
+                        {!done && !task.scheduled_date && (
+                          <button
+                            type="button"
+                            onClick={() => handleScheduleToday(task)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] text-muted hover:text-accent"
+                            title="今日のToDoに割り当てる"
+                          >
+                            <CalendarPlus className="h-3 w-3" />
+                            <span>今日へ</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTask(task.id, 'week')}
+                          className="rounded p-1 text-muted opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
+                          aria-label="削除"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
             </div>
           </div>
         </section>
 
-        {/* Right Column: Long-term Goals + ToDo Inbox */}
+        {/* Right Column: Study Summary + Long-term Goals + ToDo Inbox */}
         <div className="space-y-5">
+          {studySummary?.available && (
+            <section className="space-y-3 rounded-2xl border border-border bg-surface p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <GraduationCap className="h-4 w-4 text-accent" aria-hidden="true" />
+                  <h2 className="text-base font-semibold">Study 進捗サマリ</h2>
+                </div>
+                <a
+                  href={defaultStudyOrigin()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                >
+                  <span>Study を開く</span>
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {studySummary.sections.map((s) => (
+                  <div key={s.id} className="rounded-xl border border-border bg-bg p-3">
+                    <p className="text-xs text-muted">{s.label}</p>
+                    <p className="ir-num mt-1 text-sm font-semibold text-fg">
+                      完了 {s.done}
+                      {s.review > 0 && <span className="ml-2 text-xs font-medium text-warn">要復習 {s.review}</span>}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           {/* Long-term Goals */}
           <section className="space-y-3 rounded-2xl border border-border bg-surface p-5">
             <div className="flex items-center justify-between">
@@ -543,6 +620,16 @@ export function PlanView({
               <h2 className="text-base font-semibold">ToDo Inbox（未整理）</h2>
             </div>
             <form onSubmit={handleAddInbox} className="flex gap-2">
+              <select
+                aria-label="Inboxカテゴリ"
+                value={inboxCategory}
+                onChange={(e) => setInboxCategory(e.target.value as TaskCategory)}
+                className="rounded-xl border border-border bg-bg px-2 py-1.5 text-xs text-fg"
+              >
+                <option value="dev">開発</option>
+                <option value="inshi">院試</option>
+                <option value="life">生活</option>
+              </select>
               <input
                 value={inboxTitle}
                 onChange={(e) => setInboxTitle(e.target.value)}

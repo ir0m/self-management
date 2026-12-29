@@ -1,7 +1,7 @@
 {
-  "name": "日々の手帳",
-  "short_name": "手帳",
-  "description": "毎日書けるシンプルな日記・手帳・学習計画アプリ",
+  "name": "Management",
+  "short_name": "Management",
+  "description": "開発・院試タスク管理、日記、ネタ帳、振り返りの個人用ワークスペース",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

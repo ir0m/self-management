@@ -5,41 +5,15 @@ export interface AuthStatus {
 
 export interface DailyEntry {
   date: string
-  mood: number | null
-  energy: number | null
-  body_md: string
-  ai_summary: string
+  brain_dump_md: string
+  ywt_y: string
+  ywt_w: string
+  ywt_t: string
   updated_at: number | null
-}
-
-export interface PromptCard {
-  prompt_id: number | null
-  slot: 'morning' | 'evening' | 'random'
-  question: string
-  answer: string
-  updated_at: number | null
-}
-
-export interface PromptTemplate {
-  id: number
-  slot: 'morning' | 'evening' | 'random'
-  question: string
-  sort_order: number
-  active: boolean
 }
 
 export type TaskCategory = 'dev' | 'inshi' | 'life'
-export type MemoKind = 'note' | 'idea' | 'poll'
-export type MemoStatus = 'stock' | 'drafted' | 'published'
-
-export interface QuickMemo {
-  id: number
-  entry_date: string
-  content: string
-  kind: MemoKind
-  status: MemoStatus
-  created_at: number
-}
+export type EventKind = 'event' | 'deadline'
 
 export interface Task {
   omni_project: string | null
@@ -49,6 +23,8 @@ export interface Task {
   category: TaskCategory
   notes: string
   status: 'todo' | 'done'
+  is_mit: boolean
+  mit_rank: number | null
   scheduled_date: string | null
   week_key: string | null
   goal_id: number | null
@@ -64,6 +40,8 @@ export interface ScheduleEvent {
   id: number
   entry_date: string
   title: string
+  kind: EventKind
+  category: TaskCategory
   start_time: string | null
   end_time: string | null
   all_day: boolean
@@ -106,21 +84,23 @@ export interface DayPayload {
   date: string
   week_key: string
   entry: DailyEntry
-  prompts: PromptCard[]
-  memos: QuickMemo[]
   tasks: Task[]
   overdue_task_count: number
+  overdue_tasks: Task[]
+  previous_ywt_t: { date: string; text: string } | null
   events: ScheduleEvent[]
+  upcoming_deadlines: ScheduleEvent[]
   weekly_plan: WeeklyPlan
   active_goals: Goal[]
 }
 
 export interface CalendarDay {
   date: string
-  mood: number | null
-  energy: number | null
   has_entry: boolean
-  memo_count: number
+  mit_done: number
+  mit_total: number
+  event_count: number
+  deadline_count: number
 }
 
 export interface WeekPayload {
@@ -131,17 +111,18 @@ export interface WeekPayload {
   tasks: Task[]
   stats: {
     written_days: number
-    avg_mood: number | null
-    avg_energy: number | null
     tasks_done: number
     tasks_total: number
-    memo_count: number
+    mit_done: number
+    mit_total: number
+    dev_done: number
+    dev_total: number
+    inshi_done: number
+    inshi_total: number
   }
   daily_highlights: Array<{
     date: string
     entry: DailyEntry
-    answers: Array<{ slot: string; question: string; answer: string }>
-    memos: string[]
   }>
 }
 
@@ -159,7 +140,7 @@ export interface ChatMessage {
 export interface ProviderOverview {
   id: string
   label: string
-  kind: 'api' | 'local'
+  kind: 'api' | 'local' | 'subscription'
   configured: boolean
   setting: string | null
   error: { code: string; message: string } | null
@@ -173,11 +154,19 @@ export interface AIProvidersResponse {
 }
 
 export interface SearchResult {
-  kind: 'diary' | 'prompt' | 'memo' | 'task'
+  kind: 'diary' | 'task' | 'event'
   date: string | null
   week_key?: string | null
   title: string
   snippet: string
+}
+
+export interface StudyItemRef {
+  key: string
+  section: string
+  section_label: string
+  label: string
+  url_path: string
 }
 
 export interface StudySummary {
@@ -186,15 +175,64 @@ export interface StudySummary {
   total_done: number
   total_review: number
   sections: Array<{ id: string; label: string; done: number; review: number }>
+  review_items?: StudyItemRef[]
 }
 
-export interface StockFormatResponse {
-  target: 'sns' | 'article'
-  formatted_md?: string
-  title?: string
-  summary?: string
-  category?: 'dev' | 'study' | 'memo'
-  body_md?: string
+export interface StudyDailyDiff {
+  available: boolean
+  date: string
+  updated_at: number | null
+  total_done: number
+  total_review: number
+  baseline: boolean
+  previous_date: string | null
+  newly_done: StudyItemRef[]
+  newly_review: StudyItemRef[]
+  review_items: StudyItemRef[]
+}
+
+export interface KulmsRecentResponse {
+  available: boolean
+  last_sync_at: number | null
+  stale: boolean
+  recent_files: Array<{
+    rel_path: string
+    site_dir: string
+    site_title: string
+    file_name: string
+    updated_at: number
+  }>
+}
+
+export interface MorningBriefResponse {
+  brief_md: string
+  mit_candidates: Array<{ title: string; category: TaskCategory; reason: string }>
+  provider: string
+  model: string
+}
+
+export interface YwtDraftResponse {
+  y: string
+  w: string
+  t: string
+  provider: string
+  model: string
+}
+
+export interface WeeklyKptDraftResponse {
+  keep_md: string
+  problem_md: string
+  try_md: string
+  balance_note: string
+  provider: string
+  model: string
+}
+
+export interface BundleArticleResponse {
+  title: string
+  summary: string
+  category: 'dev' | 'study' | 'memo'
+  body_md: string
   provider: string
   model: string
 }
@@ -234,38 +272,19 @@ export const api = {
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   getDay: (date: string) => request<DayPayload>(`/api/days/${date}`),
-  saveEntry: (date: string, patch: Partial<Pick<DailyEntry, 'mood' | 'energy' | 'body_md' | 'ai_summary'>>) =>
+  saveEntry: (
+    date: string,
+    patch: Partial<Pick<DailyEntry, 'brain_dump_md' | 'ywt_y' | 'ywt_w' | 'ywt_t'>> & {
+      expected_updated_at?: number | null
+    },
+  ) =>
     request<DailyEntry>(`/api/days/${date}`, { method: 'PUT', body: JSON.stringify(patch) }),
-  savePromptAnswer: (date: string, promptId: number, answer: string) =>
-    request<PromptCard>(`/api/days/${date}/prompts/${promptId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ answer }),
-    }),
-  shufflePrompt: (date: string, currentPromptId: number | null) =>
-    request<{ prompts: PromptCard[] }>(`/api/days/${date}/prompts/shuffle`, {
+  appendYwtLine: (date: string, field: 'y' | 'w' | 't', line: string) =>
+    request<DailyEntry>(`/api/days/${date}/ywt/append`, {
       method: 'POST',
-      body: JSON.stringify({ current_prompt_id: currentPromptId }),
+      body: JSON.stringify({ field, line }),
     }),
-  listMemos: (params: { kind?: MemoKind; status?: MemoStatus; limit?: number } = {}) => {
-    const qs = new URLSearchParams()
-    if (params.kind) qs.set('kind', params.kind)
-    if (params.status) qs.set('status', params.status)
-    if (params.limit) qs.set('limit', String(params.limit))
-    return request<QuickMemo[]>(`/api/memos?${qs.toString()}`)
-  },
-  addMemo: (date: string, content: string, kind: MemoKind = 'note') =>
-    request<QuickMemo>(`/api/days/${date}/memos`, { method: 'POST', body: JSON.stringify({ content, kind }) }),
-  updateMemo: (id: number, patch: Partial<Pick<QuickMemo, 'content' | 'kind' | 'status'>>) =>
-    request<QuickMemo>(`/api/memos/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  deleteMemo: (id: number) => request<{ ok: boolean }>(`/api/memos/${id}`, { method: 'DELETE' }),
   getCalendar: (month: string) => request<{ month: string; days: CalendarDay[] }>(`/api/calendar?month=${month}`),
-
-  listPrompts: () => request<PromptTemplate[]>('/api/prompts'),
-  createPrompt: (slot: 'morning' | 'evening' | 'random', question: string) =>
-    request<PromptTemplate>('/api/prompts', { method: 'POST', body: JSON.stringify({ slot, question }) }),
-  updatePrompt: (id: number, patch: Partial<Pick<PromptTemplate, 'slot' | 'question' | 'active'>>) =>
-    request<PromptTemplate>(`/api/prompts/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  deletePrompt: (id: number) => request<{ ok: boolean }>(`/api/prompts/${id}`, { method: 'DELETE' }),
 
   task: (id: number) => request<Task>(`/api/tasks/${id}`),
   listTasks: (params: { scheduled_date?: string; week_key?: string; inbox?: boolean; status?: string; category?: TaskCategory }) => {
@@ -286,21 +305,49 @@ export const api = {
     goal_id?: number | null
     due_date?: string | null
     estimated_minutes?: number | null
+    is_mit?: boolean
+    mit_rank?: number | null
   }) => request<Task>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
   updateTask: (
     id: number,
-    patch: Partial<Pick<Task, 'omni_project' | 'omni_run' | 'title' | 'category' | 'notes' | 'status' | 'scheduled_date' | 'week_key' | 'goal_id' | 'due_date' | 'estimated_minutes'>>,
+    patch: Partial<
+      Pick<
+        Task,
+        | 'omni_project'
+        | 'omni_run'
+        | 'title'
+        | 'category'
+        | 'notes'
+        | 'status'
+        | 'is_mit'
+        | 'mit_rank'
+        | 'scheduled_date'
+        | 'week_key'
+        | 'goal_id'
+        | 'due_date'
+        | 'estimated_minutes'
+      >
+    >,
   ) => request<Task>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteTask: (id: number) => request<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' }),
   carryOverTasks: (targetDate: string) =>
-    request<{ moved: number; tasks: Task[] }>('/api/tasks/carry-over', {
+    request<{ moved: number; remaining: number; tasks: Task[] }>('/api/tasks/carry-over', {
       method: 'POST',
       body: JSON.stringify({ target_date: targetDate }),
     }),
 
+  listEvents: (params: { entry_date?: string; month?: string; kind?: EventKind } = {}) => {
+    const qs = new URLSearchParams()
+    if (params.entry_date) qs.set('entry_date', params.entry_date)
+    if (params.month) qs.set('month', params.month)
+    if (params.kind) qs.set('kind', params.kind)
+    return request<ScheduleEvent[]>(`/api/events?${qs.toString()}`)
+  },
   createEvent: (body: {
     entry_date: string
     title: string
+    kind?: EventKind
+    category?: TaskCategory
     start_time?: string | null
     end_time?: string | null
     all_day?: boolean
@@ -334,22 +381,34 @@ export const api = {
   clearChat: (scopeType: 'daily' | 'weekly', scopeKey: string) =>
     request<{ ok: boolean }>(`/api/chat/${scopeType}/${scopeKey}`, { method: 'DELETE' }),
 
-  summarizeDay: (date: string) =>
-    request<{ summary_md: string; suggested_tasks: string[] }>(`/api/ai/daily/${date}/summarize`, {
+  morningBrief: (date: string) =>
+    request<MorningBriefResponse>(`/api/ai/daily/${date}/morning-brief`, {
       method: 'POST',
-      body: JSON.stringify({ save_to_entry: true }),
+      body: JSON.stringify({}),
+    }),
+  ywtDraft: (date: string) =>
+    request<YwtDraftResponse>(`/api/ai/daily/${date}/ywt-draft`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     }),
   generateWeeklyFeedback: (weekKey: string) =>
     request<{ week_key: string; ai_feedback_md: string }>(`/api/ai/weeks/${weekKey}/feedback`, {
       method: 'POST',
       body: JSON.stringify({}),
     }),
-  formatStockMemo: (body: { memo_id?: number; content: string; target: 'sns' | 'article'; mark_drafted?: boolean }) =>
-    request<StockFormatResponse>('/api/ai/stock/format', {
+  generateWeeklyKptDraft: (weekKey: string) =>
+    request<WeeklyKptDraftResponse>(`/api/ai/weeks/${weekKey}/kpt-draft`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({}),
+    }),
+  bundleWeeklyArticle: (weekKey: string, items: string[], category: 'dev' | 'study' | 'memo' = 'dev') =>
+    request<BundleArticleResponse>(`/api/ai/weeks/${weekKey}/bundle-article`, {
+      method: 'POST',
+      body: JSON.stringify({ items, category }),
     }),
   studySummary: () => request<StudySummary>('/api/study-summary'),
+  studyDaily: (date: string) => request<StudyDailyDiff>(`/api/study-daily?date=${encodeURIComponent(date)}`),
+  kulmsRecent: (hours = 48) => request<KulmsRecentResponse>(`/api/kulms-recent?hours=${hours}`),
 
   search: (q: string) => request<{ query: string; results: SearchResult[] }>(`/api/search?q=${encodeURIComponent(q)}`),
 }
@@ -365,12 +424,17 @@ export async function streamChat(
     onError: (message: string) => void
   },
   signal?: AbortSignal,
+  options?: { mode?: 'default' | 'debug_3min' },
 ): Promise<void> {
   const res = await fetch(`/api/chat/${scopeType}/${scopeKey}/stream`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content, include_context: true }),
+    body: JSON.stringify({
+      content,
+      include_context: true,
+      mode: options?.mode ?? 'default',
+    }),
     signal,
   })
   if (!res.ok || !res.body) {

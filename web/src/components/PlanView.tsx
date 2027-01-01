@@ -43,6 +43,7 @@ export function PlanView({
   const [inboxTasks, setInboxTasks] = useState<Task[]>([])
   const [studySummary, setStudySummary] = useState<StudySummary | null>(null)
   const [saveLabel, setSaveLabel] = useState('')
+  const [planError, setPlanError] = useState<string | null>(null)
 
   // Editable weekly plan fields
   const [focusTheme, setFocusTheme] = useState('')
@@ -150,9 +151,14 @@ export function PlanView({
 
   const handleScheduleToday = async (task: Task) => {
     const today = todayISO()
-    await api.updateTask(task.id, { scheduled_date: today })
-    await loadAll()
-    onJumpToDate(today)
+    setPlanError(null)
+    try {
+      await api.updateTask(task.id, { scheduled_date: today, is_mit: true })
+      await loadAll()
+      onJumpToDate(today)
+    } catch (err) {
+      setPlanError((err as Error).message || '今日の MIT に設定できませんでした')
+    }
   }
 
   const handleAssignThisWeek = async (task: Task) => {
@@ -207,6 +213,11 @@ export function PlanView({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {planError && (
+        <div role="alert" className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
+          {planError}
+        </div>
+      )}
       <div className="grid gap-5 min-[1220px]:grid-cols-[minmax(0,1fr)_380px]">
         {/* Weekly Study Plan */}
         <section className="space-y-4 rounded-2xl border border-border bg-surface p-5">
@@ -425,10 +436,10 @@ export function PlanView({
                             type="button"
                             onClick={() => handleScheduleToday(task)}
                             className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] text-muted hover:text-accent"
-                            title="今日のToDoに割り当てる"
+                            title="今日の MIT に割り当てる（最大3件）"
                           >
                             <CalendarPlus className="h-3 w-3" />
-                            <span>今日へ</span>
+                            <span>今日MITへ</span>
                           </button>
                         )}
                         <button
@@ -682,7 +693,7 @@ export function PlanView({
                         onClick={() => handleScheduleToday(task)}
                         className="rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] text-muted hover:text-accent"
                       >
-                        今日
+                        今日MIT
                       </button>
                       <button
                         type="button"

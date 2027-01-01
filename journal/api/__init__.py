@@ -17,18 +17,18 @@ def serialize_entry(entry: DailyEntry | None, date_str: str) -> dict[str, Any]:
     if entry is None:
         return {
             "date": date_str,
-            "mood": None,
-            "energy": None,
-            "body_md": "",
-            "ai_summary": "",
+            "brain_dump_md": "",
+            "ywt_y": "",
+            "ywt_w": "",
+            "ywt_t": "",
             "updated_at": None,
         }
     return {
         "date": entry.date,
-        "mood": entry.mood,
-        "energy": entry.energy,
-        "body_md": entry.body_md,
-        "ai_summary": entry.ai_summary,
+        "brain_dump_md": entry.brain_dump_md,
+        "ywt_y": entry.ywt_y,
+        "ywt_w": entry.ywt_w,
+        "ywt_t": entry.ywt_t,
         "updated_at": entry.updated_at,
     }
 
@@ -53,6 +53,8 @@ def serialize_task(task: Task) -> dict[str, Any]:
         "omni_run": task.omni_run,
         "notes": task.notes,
         "status": task.status,
+        "is_mit": bool(task.is_mit),
+        "mit_rank": task.mit_rank,
         "scheduled_date": task.scheduled_date,
         "week_key": task.week_key,
         "goal_id": task.goal_id,
@@ -70,6 +72,8 @@ def serialize_event(event: ScheduleEvent) -> dict[str, Any]:
         "id": event.id,
         "entry_date": event.entry_date,
         "title": event.title,
+        "kind": event.kind or "event",
+        "category": event.category or "dev",
         "start_time": event.start_time,
         "end_time": event.end_time,
         "all_day": event.all_day,

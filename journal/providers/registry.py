@@ -11,12 +11,16 @@ from ..config import Settings
 from .anthropic_api import AnthropicProvider
 from .base import ChatProvider, ModelInfo, ProviderError
 from .openai_compat import OpenAICompatProvider
+from .subscription_cli import AgyCliProvider, ClaudeCliProvider, CodexCliProvider
 
 MODEL_CACHE_SECONDS = 600
 GEMINI_OPENAI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 
 KNOWN = {
+    "codex_cli": ("Codex（ChatGPT サブスク）", "subscription", "JOURNAL_ALLOW_CODEX_SUBSCRIPTION"),
+    "claude_cli": ("Claude Code（サブスク）", "subscription", "JOURNAL_ALLOW_CLAUDE_SUBSCRIPTION"),
+    "agy_cli": ("Antigravity（agy サブスク）", "subscription", "JOURNAL_ALLOW_AGY"),
     "anthropic": ("Claude API", "api", "ANTHROPIC_API_KEY"),
     "openai": ("OpenAI API", "api", "OPENAI_API_KEY"),
     "gemini": ("Gemini API", "api", "GEMINI_API_KEY"),
@@ -32,6 +36,12 @@ def secret(value: Any) -> str | None:
 
 def build_providers(settings: Settings) -> dict[str, ChatProvider]:
     found: dict[str, ChatProvider] = {}
+    if settings.journal_allow_codex_subscription:
+        found["codex_cli"] = CodexCliProvider()
+    if settings.journal_allow_claude_subscription:
+        found["claude_cli"] = ClaudeCliProvider()
+    if settings.journal_allow_agy:
+        found["agy_cli"] = AgyCliProvider()
     if settings.anthropic_api_key:
         key = secret(settings.anthropic_api_key)
         if key:

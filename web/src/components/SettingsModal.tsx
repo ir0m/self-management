@@ -1,12 +1,6 @@
-import { useEffect, useState } from 'react'
-import { Download, LogOut, Plus, RefreshCw, Trash2, X } from 'lucide-react'
-import { api, type AIProvidersResponse, type PromptTemplate } from '../api'
-
-const SLOT_LABEL: Record<PromptTemplate['slot'], string> = {
-  morning: '朝',
-  evening: '夜',
-  random: '日替わり',
-}
+import { useEffect, useRef, useState } from 'react'
+import { Download, LogOut, RefreshCw, X } from 'lucide-react'
+import { api, type AIProvidersResponse } from '../api'
 
 export function SettingsModal({
   authEnabled,
@@ -19,15 +13,21 @@ export function SettingsModal({
   onAIUpdated: () => void
   onLogout: () => void
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
   const [aiInfo, setAiInfo] = useState<AIProvidersResponse | null>(null)
   const [selectedProvider, setSelectedProvider] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [savingAI, setSavingAI] = useState(false)
   const [savedMsg, setSavedMsg] = useState('')
 
-  const [prompts, setPrompts] = useState<PromptTemplate[]>([])
-  const [newSlot, setNewSlot] = useState<PromptTemplate['slot']>('random')
-  const [newQuestion, setNewQuestion] = useState('')
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (!dialog.open) dialog.showModal()
+    return () => {
+      if (dialog.open) dialog.close()
+    }
+  }, [])
 
   const loadAI = async (refresh = false) => {
     const res = await api.getAIProviders(refresh)
@@ -38,7 +38,6 @@ export function SettingsModal({
 
   useEffect(() => {
     loadAI().catch(() => {})
-    api.listPrompts().then(setPrompts).catch(() => {})
   }, [])
 
   const configuredProviders = aiInfo?.providers.filter((p) => p.configured) ?? []
@@ -56,29 +55,24 @@ export function SettingsModal({
     }
   }
 
-  const handleAddPrompt = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!newQuestion.trim()) return
-    const created = await api.createPrompt(newSlot, newQuestion.trim())
-    setPrompts((prev) => [...prev, created])
-    setNewQuestion('')
-  }
-
-  const handleTogglePrompt = async (tpl: PromptTemplate) => {
-    const updated = await api.updatePrompt(tpl.id, { active: !tpl.active })
-    setPrompts((prev) => prev.map((p) => (p.id === tpl.id ? updated : p)))
-  }
-
-  const handleDeletePrompt = async (id: number) => {
-    await api.deletePrompt(id)
-    setPrompts((prev) => prev.filter((p) => p.id !== id))
-  }
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="settings-modal-title"
+      onCancel={(e) => {
+        e.preventDefault()
+        onClose()
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) onClose()
+      }}
+      className="m-auto max-h-[88vh] w-[min(92vw,36rem)] overflow-hidden rounded-2xl border border-border bg-surface p-0 text-fg shadow-2xl backdrop:bg-black/40 backdrop:backdrop-blur-[2px]"
+    >
+      <div className="flex max-h-[88vh] flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <h2 className="text-base font-semibold">設定</h2>
+          <h2 id="settings-modal-title" className="text-base font-semibold">
+            設定
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -93,10 +87,10 @@ export function SettingsModal({
           {/* AI Settings */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">AI 壁打ち・フィードバック設定</h3>
+              <h3 className="text-sm font-semibold">AI 壁打ち・MIT/YWT 反映設定</h3>
               <button
                 type="button"
-                onClick={() => loadAI(true)}
+                onClick={() => void loadAI(true)}
                 className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-fg"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -105,7 +99,7 @@ export function SettingsModal({
             </div>
             {configuredProviders.length === 0 ? (
               <div className="rounded-xl border border-border bg-bg p-3.5 text-xs leading-relaxed text-muted">
-                現在設定されている AI プロバイダはありません。`.env` に `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GEMINI_API_KEY`、またはローカル LLM の `OLLAMA_BASE_URL` を記入してサーバーを再起動してください。
+                現在設定されている AI プロバイダはありません。`.env` にサブスクリプション CLI（`JOURNAL_ALLOW_CODEX_SUBSCRIPTION=true` / `JOURNAL_ALLOW_CLAUDE_SUBSCRIPTION=true` / `JOURNAL_ALLOW_AGY=true`）、または API キー・`OLLAMA_BASE_URL` を記入してサーバーを再起動してください。
               </div>
             ) : (
               <div className="space-y-3 rounded-xl border border-border bg-bg p-4">
@@ -156,7 +150,7 @@ export function SettingsModal({
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={handleSaveAI}
+                    onClick={() => void handleSaveAI()}
                     disabled={savingAI}
                     className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-medium text-accent-fg hover:opacity-90 disabled:opacity-50"
                   >
@@ -166,61 +160,6 @@ export function SettingsModal({
                 </div>
               </div>
             )}
-          </section>
-
-          {/* Daily Prompts */}
-          <section className="space-y-3">
-            <h3 className="text-sm font-semibold">毎日の質問テンプレート</h3>
-            <form onSubmit={handleAddPrompt} className="flex flex-col gap-2 sm:flex-row">
-              <select
-                value={newSlot}
-                onChange={(e) => setNewSlot(e.target.value as PromptTemplate['slot'])}
-                className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg"
-              >
-                <option value="morning">朝</option>
-                <option value="evening">夜</option>
-                <option value="random">日替わり</option>
-              </select>
-              <input
-                value={newQuestion}
-                onChange={(e) => setNewQuestion(e.target.value)}
-                placeholder="新しい質問を追加…"
-                className="flex-1 rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg placeholder:text-muted focus:border-accent focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-accent-fg hover:opacity-90"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>追加</span>
-              </button>
-            </form>
-            <div className="divide-y divide-border rounded-xl border border-border bg-bg">
-              {prompts.map((tpl) => (
-                <div key={tpl.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
-                  <label className="flex flex-1 cursor-pointer items-center gap-2.5">
-                    <input
-                      type="checkbox"
-                      checked={tpl.active}
-                      onChange={() => handleTogglePrompt(tpl)}
-                      className="h-4 w-4 accent-[var(--color-accent)]"
-                    />
-                    <span className="rounded bg-raised px-1.5 py-0.5 text-[11px] font-medium text-muted">
-                      {SLOT_LABEL[tpl.slot]}
-                    </span>
-                    <span className={tpl.active ? 'text-fg' : 'text-muted line-through'}>{tpl.question}</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => handleDeletePrompt(tpl.id)}
-                    className="rounded p-1 text-muted hover:bg-raised hover:text-danger"
-                    aria-label="削除"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
           </section>
 
           {/* Data & Session */}
@@ -245,6 +184,6 @@ export function SettingsModal({
           </section>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

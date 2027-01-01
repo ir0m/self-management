@@ -1,32 +1,31 @@
 import { useCallback, useEffect, useState } from 'react'
-import { List, BookOpen, CalendarCheck2, Lightbulb, Settings, Sparkles, Target } from 'lucide-react'
+import { List, BookOpen, CalendarCheck2, Settings, Sparkles, Target } from 'lucide-react'
 import { OmniResult } from './components/OmniLink'
-import { api, type AuthStatus, type MemoKind } from './api'
+import { api, type AuthStatus, type TaskCategory } from './api'
 import { addDays, formatJapaneseDate, shiftWeekKey, todayISO, weekKeyForISO } from './dates'
 import { PlanView } from './components/PlanView'
 import { ReviewView } from './components/ReviewView'
 import { SettingsModal } from './components/SettingsModal'
-import { StockView, type IncomingStockDraft } from './components/StockView'
-import { TodayView } from './components/TodayView'
+import { TodayView, type IncomingTaskDraft } from './components/TodayView'
 
-type Tab = 'today' | 'plan' | 'stock' | 'review'
+type Tab = 'today' | 'plan' | 'review'
 
-function parseStockDraftFromHash(): IncomingStockDraft | null {
-  if (!location.hash.startsWith('#/stock-draft?')) return null
-  const q = new URLSearchParams(location.hash.slice('#/stock-draft?'.length))
-  const rawKind = q.get('kind')
-  const kind: MemoKind = rawKind === 'idea' || rawKind === 'poll' || rawKind === 'note' ? rawKind : 'note'
-  const parts = [q.get('title'), q.get('summary'), q.get('url')].filter((x): x is string => Boolean(x && x.trim()))
-  const body = q.get('content') || parts.join('\n')
-  if (!body.trim()) return null
+function parseTaskDraftFromHash(): IncomingTaskDraft | null {
+  if (!location.hash.startsWith('#/task-draft?')) return null
+  const q = new URLSearchParams(location.hash.slice('#/task-draft?'.length))
+  const title = (q.get('title') || '').trim()
+  if (!title) return null
+  const rawCat = q.get('category')
+  const category: TaskCategory = rawCat === 'dev' || rawCat === 'inshi' || rawCat === 'life' ? rawCat : 'dev'
+  const notes = [q.get('notes'), q.get('summary'), q.get('url')].filter((x): x is string => Boolean(x && x.trim())).join('\n')
   history.replaceState(null, '', location.pathname)
-  return { content: body.trim(), kind }
+  return { title: title.slice(0, 300), notes: notes.slice(0, 2000), category }
 }
 
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null)
-  const [incomingDraft, setIncomingDraft] = useState<IncomingStockDraft | null>(() => parseStockDraftFromHash())
-  const [tab, setTab] = useState<Tab>(() => (incomingDraft ? 'stock' : 'today'))
+  const [incomingTaskDraft, setIncomingTaskDraft] = useState<IncomingTaskDraft | null>(() => parseTaskDraftFromHash())
+  const [tab, setTab] = useState<Tab>('today')
   const [selectedDate, setSelectedDate] = useState(() => todayISO())
   const [selectedWeek, setSelectedWeek] = useState(() => weekKeyForISO(todayISO()))
   const [aiConfigured, setAiConfigured] = useState(false)
@@ -87,7 +86,6 @@ export default function App() {
   const navItems: Array<{ id: Tab; label: string; icon: typeof BookOpen }> = [
     { id: 'today', label: '今日', icon: CalendarCheck2 },
     { id: 'plan', label: '計画', icon: Target },
-    { id: 'stock', label: 'ネタ帳', icon: Lightbulb },
     { id: 'review', label: '振り返り', icon: Sparkles },
   ]
 
@@ -128,44 +126,42 @@ export default function App() {
             </button>
           ))}
         </nav>
-        {tab !== 'stock' && (
-          <div className="journal-periods">
-            <div className="flex items-center justify-between px-4 py-2 text-xs text-muted">
-              <span>{tab === 'today' ? '日付' : '週を選択'}</span>
+        <div className="journal-periods">
+          <div className="flex items-center justify-between px-4 py-2 text-xs text-muted">
+            <span>{tab === 'today' ? '日付' : '週を選択'}</span>
+            <button
+              className="rounded p-2 text-accent"
+              onClick={() => {
+                if (tab === 'today') jumpToDate(todayISO())
+                else {
+                  setSelectedWeek(weekKeyForISO(todayISO()))
+                  setShowList(false)
+                }
+              }}
+            >
+              {tab === 'today' ? '今日に戻る' : '今週に戻る'}
+            </button>
+          </div>
+          <div className="ir-menu">
+            {periods.map((period) => (
               <button
-                className="rounded p-2 text-accent"
+                key={period.key}
+                type="button"
+                className="ir-item"
+                aria-current={period.key === (tab === 'today' ? selectedDate : selectedWeek) ? 'page' : undefined}
                 onClick={() => {
-                  if (tab === 'today') jumpToDate(todayISO())
+                  if (tab === 'today') jumpToDate(period.key)
                   else {
-                    setSelectedWeek(weekKeyForISO(todayISO()))
+                    setSelectedWeek(period.key)
                     setShowList(false)
                   }
                 }}
               >
-                {tab === 'today' ? '今日に戻る' : '今週に戻る'}
+                {period.label}
               </button>
-            </div>
-            <div className="ir-menu">
-              {periods.map((period) => (
-                <button
-                  key={period.key}
-                  type="button"
-                  className="ir-item"
-                  aria-current={period.key === (tab === 'today' ? selectedDate : selectedWeek) ? 'page' : undefined}
-                  onClick={() => {
-                    if (tab === 'today') jumpToDate(period.key)
-                    else {
-                      setSelectedWeek(period.key)
-                      setShowList(false)
-                    }
-                  }}
-                >
-                  {period.label}
-                </button>
-              ))}
-            </div>
+            ))}
           </div>
-        )}
+        </div>
         <div className="ir-footer">
           <button onClick={() => setSettingsOpen(true)} className="ir-item w-full">
             <Settings className="size-4" aria-hidden />
@@ -183,17 +179,12 @@ export default function App() {
             }}
             aiConfigured={aiConfigured}
             onGoToPlan={() => setTab('plan')}
+            incomingTaskDraft={incomingTaskDraft}
+            onConsumeTaskDraft={() => setIncomingTaskDraft(null)}
           />
         )}
         {tab === 'plan' && (
           <PlanView weekKey={selectedWeek} onWeekChange={setSelectedWeek} onJumpToDate={jumpToDate} />
-        )}
-        {tab === 'stock' && (
-          <StockView
-            aiConfigured={aiConfigured}
-            initialDraft={incomingDraft}
-            onConsumeDraft={() => setIncomingDraft(null)}
-          />
         )}
         {tab === 'review' && (
           <ReviewView
@@ -206,12 +197,10 @@ export default function App() {
       </main>
 
       <nav className="ir-bottom journal-mobile" aria-label="モバイルナビゲーション">
-        {tab !== 'stock' && (
-          <button type="button" aria-expanded={showList} onClick={() => setShowList(!showList)}>
-            <List className="size-5" aria-hidden />
-            一覧
-          </button>
-        )}
+        <button type="button" aria-expanded={showList} onClick={() => setShowList(!showList)}>
+          <List className="size-5" aria-hidden />
+          一覧
+        </button>
         {navItems.map(({ id, label, icon: Icon }) => (
           <button
             key={id}

@@ -1,25 +1,24 @@
-"""Daily journal entries, guided daily prompts, quick memos, and calendar overview."""
+"""Daily journal entries (expressive writing & YWT), atomic YWT append, and calendar overview."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from ..dates import month_bounds, parse_date, week_key_for_date
 from ..db import now_ms
-from ..models import DailyEntry, Goal, PromptAnswer, PromptTemplate, QuickMemo, ScheduleEvent, Task, WeeklyPlan
-from ..prompts_seed import pick_daily_random_prompt, prompts_for_day
+from ..models import DailyEntry, Goal, ScheduleEvent, Task, WeeklyPlan
 from . import (
     db,
     serialize_entry,
     serialize_event,
     serialize_goal,
-    serialize_memo,
     serialize_task,
     serialize_weekly_plan,
 )
@@ -29,36 +28,58 @@ router = APIRouter(prefix="/api")
 
 @router.get("/days/{date_str}")
 def get_day(date_str: str, session: Session = Depends(db)) -> dict[str, Any]:
-    parse_date(date_str)
+    day_obj = parse_date(date_str)
     week_key = week_key_for_date(date_str)
+    horizon_end = (day_obj + timedelta(days=14)).isoformat()
 
     entry = session.get(DailyEntry, date_str)
-    prompts = prompts_for_day(session, date_str)
-    memos = list(
-        session.scalars(
-            select(QuickMemo).where(QuickMemo.entry_date == date_str).order_by(QuickMemo.created_at, QuickMemo.id)
-        )
-    )
     tasks = list(
         session.scalars(
             select(Task)
             .where(Task.scheduled_date == date_str)
-            .order_by(Task.status, Task.sort_order, Task.created_at)
+            .order_by(Task.is_mit.desc(), Task.mit_rank.asc().nulls_last(), Task.status, Task.sort_order, Task.created_at)
         )
     )
-    overdue_count = (
-        session.scalar(
-            select(func.count(Task.id)).where(
-                and_(Task.status == "todo", Task.scheduled_date.is_not(None), Task.scheduled_date < date_str)
-            )
+    overdue_cond = and_(Task.status == "todo", Task.scheduled_date.is_not(None), Task.scheduled_date < date_str)
+    overdue_task_count = session.scalar(select(func.count(Task.id)).where(overdue_cond)) or 0
+    overdue_tasks = list(
+        session.scalars(
+            select(Task)
+            .where(overdue_cond)
+            .order_by(Task.scheduled_date.desc(), Task.is_mit.desc(), Task.id)
+            .limit(15)
         )
-        or 0
+    )
+    prev_ywt_entry = session.scalar(
+        select(DailyEntry)
+        .where(and_(DailyEntry.date < date_str, DailyEntry.ywt_t != ""))
+        .order_by(DailyEntry.date.desc())
+        .limit(1)
+    )
+    previous_ywt_t = (
+        {"date": prev_ywt_entry.date, "text": prev_ywt_entry.ywt_t}
+        if prev_ywt_entry is not None and prev_ywt_entry.ywt_t.strip()
+        else None
     )
     events = list(
         session.scalars(
             select(ScheduleEvent)
             .where(ScheduleEvent.entry_date == date_str)
-            .order_by(ScheduleEvent.all_day.desc(), ScheduleEvent.start_time, ScheduleEvent.id)
+            .order_by(ScheduleEvent.kind.desc(), ScheduleEvent.all_day.desc(), ScheduleEvent.start_time, ScheduleEvent.id)
+        )
+    )
+    upcoming_deadlines = list(
+        session.scalars(
+            select(ScheduleEvent)
+            .where(
+                and_(
+                    ScheduleEvent.kind == "deadline",
+                    ScheduleEvent.entry_date >= date_str,
+                    ScheduleEvent.entry_date <= horizon_end,
+                )
+            )
+            .order_by(ScheduleEvent.entry_date, ScheduleEvent.start_time, ScheduleEvent.id)
+            .limit(20)
         )
     )
     weekly_plan = session.get(WeeklyPlan, week_key)
@@ -71,46 +92,68 @@ def get_day(date_str: str, session: Session = Depends(db)) -> dict[str, Any]:
         "date": date_str,
         "week_key": week_key,
         "entry": serialize_entry(entry, date_str),
-        "prompts": prompts,
-        "memos": [serialize_memo(m) for m in memos],
         "tasks": [serialize_task(t) for t in tasks],
-        "overdue_task_count": overdue_count,
+        "overdue_task_count": overdue_task_count,
+        "overdue_tasks": [serialize_task(t) for t in overdue_tasks],
+        "previous_ywt_t": previous_ywt_t,
         "events": [serialize_event(e) for e in events],
+        "upcoming_deadlines": [serialize_event(e) for e in upcoming_deadlines],
         "weekly_plan": serialize_weekly_plan(weekly_plan, week_key),
         "active_goals": [serialize_goal(g) for g in active_goals],
     }
 
 
+MAX_YWT_LEN = 30_000
+
+
 class EntryUpdate(BaseModel):
-    mood: int | None = Field(default=None, ge=1, le=5)
-    energy: int | None = Field(default=None, ge=1, le=5)
-    body_md: str | None = Field(default=None, max_length=100_000)
-    ai_summary: str | None = Field(default=None, max_length=20_000)
+    brain_dump_md: str | None = Field(default=None, max_length=100_000)
+    ywt_y: str | None = Field(default=None, max_length=MAX_YWT_LEN)
+    ywt_w: str | None = Field(default=None, max_length=MAX_YWT_LEN)
+    ywt_t: str | None = Field(default=None, max_length=MAX_YWT_LEN)
+    expected_updated_at: int | None = None
 
 
 @router.put("/days/{date_str}")
 def upsert_day(date_str: str, body: EntryUpdate, session: Session = Depends(db)) -> dict[str, Any]:
     parse_date(date_str)
-    ts = now_ms()
     fields = body.model_fields_set
+    if "expected_updated_at" in fields:
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name == "sqlite":
+            if session.in_transaction():
+                session.rollback()
+            session.execute(text("BEGIN IMMEDIATE"))
+        existing = session.get(DailyEntry, date_str)
+        current_ver = existing.updated_at if existing is not None else None
+        if current_ver != body.expected_updated_at:
+            session.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="他の操作で記録が更新されました。最新の内容を読み込んでください。",
+            )
+    ts = now_ms()
     insert_vals: dict[str, Any] = {
         "date": date_str,
-        "mood": body.mood if "mood" in fields else None,
-        "energy": body.energy if "energy" in fields else None,
-        "body_md": body.body_md if ("body_md" in fields and body.body_md is not None) else "",
-        "ai_summary": body.ai_summary if ("ai_summary" in fields and body.ai_summary is not None) else "",
+        "brain_dump_md": body.brain_dump_md if ("brain_dump_md" in fields and body.brain_dump_md is not None) else "",
+        "brain_dump_ai_opt_in": True,
+        "ywt_y": body.ywt_y if ("ywt_y" in fields and body.ywt_y is not None) else "",
+        "ywt_w": body.ywt_w if ("ywt_w" in fields and body.ywt_w is not None) else "",
+        "ywt_t": body.ywt_t if ("ywt_t" in fields and body.ywt_t is not None) else "",
+        "body_md": "",
+        "ai_summary": "",
         "created_at": ts,
         "updated_at": ts,
     }
     update_vals: dict[str, Any] = {"updated_at": ts}
-    if "mood" in fields:
-        update_vals["mood"] = body.mood
-    if "energy" in fields:
-        update_vals["energy"] = body.energy
-    if "body_md" in fields and body.body_md is not None:
-        update_vals["body_md"] = body.body_md
-    if "ai_summary" in fields and body.ai_summary is not None:
-        update_vals["ai_summary"] = body.ai_summary
+    if "brain_dump_md" in fields and body.brain_dump_md is not None:
+        update_vals["brain_dump_md"] = body.brain_dump_md
+    if "ywt_y" in fields and body.ywt_y is not None:
+        update_vals["ywt_y"] = body.ywt_y
+    if "ywt_w" in fields and body.ywt_w is not None:
+        update_vals["ywt_w"] = body.ywt_w
+    if "ywt_t" in fields and body.ywt_t is not None:
+        update_vals["ywt_t"] = body.ywt_t
 
     stmt = sqlite_insert(DailyEntry).values(**insert_vals).on_conflict_do_update(
         index_elements=[DailyEntry.date],
@@ -122,180 +165,51 @@ def upsert_day(date_str: str, body: EntryUpdate, session: Session = Depends(db))
     return serialize_entry(entry, date_str)
 
 
-class PromptAnswerUpdate(BaseModel):
-    answer: str = Field(max_length=20_000)
+class YwtAppendBody(BaseModel):
+    field: Literal["y", "w", "t"] = "y"
+    line: str = Field(min_length=1, max_length=2_000)
 
 
-@router.put("/days/{date_str}/prompts/{prompt_id}")
-def save_prompt_answer(
-    date_str: str,
-    prompt_id: int,
-    body: PromptAnswerUpdate,
-    session: Session = Depends(db),
-) -> dict[str, Any]:
+@router.post("/days/{date_str}/ywt/append")
+def append_ywt_line(date_str: str, body: YwtAppendBody, session: Session = Depends(db)) -> dict[str, Any]:
+    """Atomically append a line to YWT(Y/W/T) without clobbering concurrent edits."""
     parse_date(date_str)
-    tpl = session.get(PromptTemplate, prompt_id)
-    if tpl is None:
-        raise HTTPException(status_code=404, detail="質問テンプレートが見つかりません")
+    line = body.line.strip()
+    if not line:
+        raise HTTPException(status_code=400, detail="追記する内容を入力してください")
+
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "sqlite":
+        if session.in_transaction():
+            session.rollback()
+        session.execute(text("BEGIN IMMEDIATE"))
+
+    col_name = f"ywt_{body.field}"
     ts = now_ms()
-    stmt = sqlite_insert(PromptAnswer).values(
-        entry_date=date_str,
-        prompt_id=tpl.id,
-        slot=tpl.slot,
-        question_snapshot=tpl.question,
-        answer=body.answer,
-        created_at=ts,
-        updated_at=ts,
-    ).on_conflict_do_update(
-        index_elements=[PromptAnswer.entry_date, PromptAnswer.prompt_id],
-        set_={"answer": body.answer, "updated_at": ts},
-    )
-    session.execute(stmt)
-    session.commit()
-    existing = session.scalar(
-        select(PromptAnswer).where(
-            and_(PromptAnswer.entry_date == date_str, PromptAnswer.prompt_id == prompt_id)
+    entry = session.get(DailyEntry, date_str)
+    if entry is None:
+        entry = DailyEntry(
+            date=date_str,
+            body_md="",
+            ai_summary="",
+            created_at=ts,
+            updated_at=ts,
         )
-    )
-    assert existing is not None
-    return {
-        "prompt_id": tpl.id,
-        "slot": existing.slot,
-        "question": existing.question_snapshot,
-        "answer": existing.answer,
-        "updated_at": existing.updated_at,
-    }
-
-
-class ShuffleRequest(BaseModel):
-    current_prompt_id: int | None = None
-
-
-@router.post("/days/{date_str}/prompts/shuffle")
-def shuffle_daily_prompt(
-    date_str: str,
-    body: ShuffleRequest,
-    session: Session = Depends(db),
-) -> dict[str, Any]:
-    """Replace an unanswered random prompt for the day with the next question from the random pool."""
-    parse_date(date_str)
-    random_pool = list(
-        session.scalars(
-            select(PromptTemplate)
-            .where(and_(PromptTemplate.active.is_(True), PromptTemplate.slot == "random"))
-            .order_by(PromptTemplate.sort_order, PromptTemplate.id)
-        )
-    )
-    if not random_pool:
-        raise HTTPException(status_code=404, detail="日替わり質問が登録されていません")
-
-    # Remove blank random answers for this date so the newly picked prompt takes its place cleanly
-    blanks = list(
-        session.scalars(
-            select(PromptAnswer).where(
-                and_(PromptAnswer.entry_date == date_str, PromptAnswer.slot == "random", PromptAnswer.answer == "")
-            )
-        )
-    )
-    for item in blanks:
-        session.delete(item)
-
-    current_index = next((i for i, t in enumerate(random_pool) if t.id == body.current_prompt_id), -1)
-    if current_index >= 0:
-        picked = random_pool[(current_index + 1) % len(random_pool)]
+        setattr(entry, col_name, line)
+        session.add(entry)
     else:
-        picked = pick_daily_random_prompt(random_pool, date_str, offset=1) or random_pool[0]
-
-    existing = session.scalar(
-        select(PromptAnswer).where(
-            and_(PromptAnswer.entry_date == date_str, PromptAnswer.prompt_id == picked.id)
-        )
-    )
-    ts = now_ms()
-    if existing is None:
-        session.add(
-            PromptAnswer(
-                entry_date=date_str,
-                prompt_id=picked.id,
-                slot="random",
-                question_snapshot=picked.question,
-                answer="",
-                created_at=ts,
-                updated_at=ts,
-            )
-        )
+        current = (getattr(entry, col_name) or "").strip()
+        existing_lines = [ln.strip() for ln in current.splitlines() if ln.strip()]
+        if line not in existing_lines:
+            next_val = f"{current}\n{line}" if current else line
+            if len(next_val) > MAX_YWT_LEN:
+                session.rollback()
+                raise HTTPException(status_code=400, detail=f"YWT の最大文字数（{MAX_YWT_LEN} 文字）を超えています")
+            setattr(entry, col_name, next_val)
+            entry.updated_at = ts
     session.commit()
-    return {"prompts": prompts_for_day(session, date_str)}
-
-
-MemoKind = Literal["note", "idea", "poll"]
-MemoStatus = Literal["stock", "drafted", "published"]
-
-
-class MemoCreate(BaseModel):
-    content: str = Field(min_length=1, max_length=5_000)
-    kind: MemoKind = "note"
-
-
-class MemoPatch(BaseModel):
-    content: str | None = Field(default=None, min_length=1, max_length=5_000)
-    kind: MemoKind | None = None
-    status: MemoStatus | None = None
-
-
-@router.get("/memos")
-def list_memos(
-    kind: str | None = Query(default=None),
-    status: str | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=300),
-    session: Session = Depends(db),
-) -> list[dict[str, Any]]:
-    stmt = select(QuickMemo)
-    if kind in ("note", "idea", "poll"):
-        stmt = stmt.where(QuickMemo.kind == kind)
-    if status in ("stock", "drafted", "published"):
-        stmt = stmt.where(QuickMemo.status == status)
-    stmt = stmt.order_by(QuickMemo.created_at.desc()).limit(limit)
-    return [serialize_memo(m) for m in session.scalars(stmt)]
-
-
-@router.post("/days/{date_str}/memos")
-def add_memo(date_str: str, body: MemoCreate, session: Session = Depends(db)) -> dict[str, Any]:
-    parse_date(date_str)
-    text = body.content.strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="メモの内容を入力してください")
-    memo = QuickMemo(entry_date=date_str, content=text, kind=body.kind, status="stock", created_at=now_ms())
-    session.add(memo)
-    session.commit()
-    session.refresh(memo)
-    return serialize_memo(memo)
-
-
-@router.patch("/memos/{memo_id}")
-def update_memo(memo_id: int, body: MemoPatch, session: Session = Depends(db)) -> dict[str, Any]:
-    memo = session.get(QuickMemo, memo_id)
-    if memo is None:
-        raise HTTPException(status_code=404, detail="メモが見つかりません")
-    fields = body.model_fields_set
-    if "content" in fields and body.content is not None:
-        memo.content = body.content.strip()
-    if "kind" in fields and body.kind is not None:
-        memo.kind = body.kind
-    if "status" in fields and body.status is not None:
-        memo.status = body.status
-    session.commit()
-    return serialize_memo(memo)
-
-
-@router.delete("/memos/{memo_id}")
-def delete_memo(memo_id: int, session: Session = Depends(db)) -> dict[str, bool]:
-    memo = session.get(QuickMemo, memo_id)
-    if memo is None:
-        raise HTTPException(status_code=404, detail="メモが見つかりません")
-    session.delete(memo)
-    session.commit()
-    return {"ok": True}
+    session.refresh(entry)
+    return serialize_entry(entry, date_str)
 
 
 @router.get("/calendar")
@@ -304,121 +218,54 @@ def calendar_month(month: str = Query(..., description="YYYY-MM"), session: Sess
     entries = list(
         session.scalars(select(DailyEntry).where(and_(DailyEntry.date >= start, DailyEntry.date <= end)))
     )
-    answered_dates = set(
+    month_tasks = list(
         session.scalars(
-            select(PromptAnswer.entry_date).where(
-                and_(
-                    PromptAnswer.entry_date >= start,
-                    PromptAnswer.entry_date <= end,
-                    PromptAnswer.answer != "",
-                )
-            )
+            select(Task).where(and_(Task.scheduled_date >= start, Task.scheduled_date <= end))
         )
     )
-    memo_counts = dict(
-        session.execute(
-            select(QuickMemo.entry_date, func.count(QuickMemo.id))
-            .where(and_(QuickMemo.entry_date >= start, QuickMemo.entry_date <= end))
-            .group_by(QuickMemo.entry_date)
-        ).all()
+    month_events = list(
+        session.scalars(
+            select(ScheduleEvent).where(and_(ScheduleEvent.entry_date >= start, ScheduleEvent.entry_date <= end))
+        )
     )
+
     days: dict[str, dict[str, Any]] = {}
-    for entry in entries:
-        has_text = bool(entry.body_md.strip()) or bool(entry.ai_summary.strip())
-        days[entry.date] = {
-            "date": entry.date,
-            "mood": entry.mood,
-            "energy": entry.energy,
-            "has_entry": has_text or entry.mood is not None or entry.date in answered_dates,
-            "memo_count": memo_counts.get(entry.date, 0),
-        }
-    for d in answered_dates | set(memo_counts.keys()):
+
+    def ensure(d: str) -> dict[str, Any]:
         if d not in days:
             days[d] = {
                 "date": d,
-                "mood": None,
-                "energy": None,
-                "has_entry": True,
-                "memo_count": memo_counts.get(d, 0),
+                "has_entry": False,
+                "mit_done": 0,
+                "mit_total": 0,
+                "event_count": 0,
+                "deadline_count": 0,
             }
+        return days[d]
+
+    for entry in entries:
+        has_text = (
+            bool(entry.brain_dump_md.strip())
+            or bool(entry.ywt_y.strip())
+            or bool(entry.ywt_w.strip())
+            or bool(entry.ywt_t.strip())
+        )
+        if has_text:
+            ensure(entry.date)["has_entry"] = True
+
+    for t in month_tasks:
+        if not t.scheduled_date:
+            continue
+        item = ensure(t.scheduled_date)
+        item["mit_total"] += 1
+        if t.status == "done":
+            item["mit_done"] += 1
+
+    for ev in month_events:
+        item = ensure(ev.entry_date)
+        if (ev.kind or "event") == "deadline":
+            item["deadline_count"] += 1
+        else:
+            item["event_count"] += 1
+
     return {"month": month, "days": list(days.values())}
-
-
-# --- Prompt Templates CRUD ---
-
-
-@router.get("/prompts")
-def list_prompts(session: Session = Depends(db)) -> list[dict[str, Any]]:
-    items = list(
-        session.scalars(select(PromptTemplate).order_by(PromptTemplate.slot, PromptTemplate.sort_order, PromptTemplate.id))
-    )
-    return [
-        {
-            "id": p.id,
-            "slot": p.slot,
-            "question": p.question,
-            "sort_order": p.sort_order,
-            "active": p.active,
-        }
-        for p in items
-    ]
-
-
-class PromptCreate(BaseModel):
-    slot: Literal["morning", "evening", "random"] = "random"
-    question: str = Field(min_length=1, max_length=500)
-
-
-@router.post("/prompts")
-def create_prompt(body: PromptCreate, session: Session = Depends(db)) -> dict[str, Any]:
-    text = body.question.strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="質問文を入力してください")
-    tpl = PromptTemplate(slot=body.slot, question=text, sort_order=200, active=True, created_at=now_ms())
-    session.add(tpl)
-    session.commit()
-    session.refresh(tpl)
-    return {
-        "id": tpl.id,
-        "slot": tpl.slot,
-        "question": tpl.question,
-        "sort_order": tpl.sort_order,
-        "active": tpl.active,
-    }
-
-
-class PromptPatch(BaseModel):
-    slot: Literal["morning", "evening", "random"] | None = None
-    question: str | None = Field(default=None, min_length=1, max_length=500)
-    active: bool | None = None
-
-
-@router.patch("/prompts/{prompt_id}")
-def update_prompt(prompt_id: int, body: PromptPatch, session: Session = Depends(db)) -> dict[str, Any]:
-    tpl = session.get(PromptTemplate, prompt_id)
-    if tpl is None:
-        raise HTTPException(status_code=404, detail="質問テンプレートが見つかりません")
-    if body.slot is not None:
-        tpl.slot = body.slot
-    if body.question is not None:
-        tpl.question = body.question.strip()
-    if body.active is not None:
-        tpl.active = body.active
-    session.commit()
-    return {
-        "id": tpl.id,
-        "slot": tpl.slot,
-        "question": tpl.question,
-        "sort_order": tpl.sort_order,
-        "active": tpl.active,
-    }
-
-
-@router.delete("/prompts/{prompt_id}")
-def delete_prompt(prompt_id: int, session: Session = Depends(db)) -> dict[str, bool]:
-    tpl = session.get(PromptTemplate, prompt_id)
-    if tpl is None:
-        raise HTTPException(status_code=404, detail="質問テンプレートが見つかりません")
-    session.delete(tpl)
-    session.commit()
-    return {"ok": True}

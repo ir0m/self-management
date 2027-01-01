@@ -14,6 +14,11 @@ class DailyEntry(Base):
     date: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD
     mood: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1..5
     energy: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1..5
+    brain_dump_md: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    brain_dump_ai_opt_in: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    ywt_y: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    ywt_w: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    ywt_t: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
     body_md: Mapped[str] = mapped_column(Text, default="", nullable=False)
     ai_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[int] = mapped_column(Integer, default=now_ms, nullable=False)
@@ -110,6 +115,8 @@ class Task(Base):
     category: Mapped[str] = mapped_column(String(16), default="dev", server_default="dev", nullable=False)  # dev | inshi | life
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="todo", nullable=False)  # todo | done
+    is_mit: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    mit_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     omni_project: Mapped[str | None] = mapped_column(String(200))
     omni_run: Mapped[str | None] = mapped_column(String(200))
     scheduled_date: Mapped[str | None] = mapped_column(String(10), nullable=True)  # YYYY-MM-DD
@@ -132,6 +139,8 @@ class ScheduleEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     entry_date: Mapped[str] = mapped_column(String(10), nullable=False)  # YYYY-MM-DD
     title: Mapped[str] = mapped_column(String(200), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), default="event", server_default="event", nullable=False)  # event | deadline
+    category: Mapped[str] = mapped_column(String(16), default="dev", server_default="dev", nullable=False)  # dev | inshi | life
     start_time: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
     end_time: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
     all_day: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -161,3 +170,13 @@ class AppSetting(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value_json: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[int] = mapped_column(Integer, default=now_ms, nullable=False)
+
+
+class StudySnapshot(Base):
+    __tablename__ = "study_snapshots"
+
+    date: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD
+    items_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}", nullable=False)
+    done_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    review_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    captured_at: Mapped[int] = mapped_column(Integer, default=now_ms, nullable=False)

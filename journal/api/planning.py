@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..dates import parse_date, week_dates
 from ..db import now_ms
-from ..models import DailyEntry, Goal, PromptAnswer, QuickMemo, Task, WeeklyPlan, WeeklyReview
+from ..models import DailyEntry, Goal, Task, WeeklyPlan, WeeklyReview
 from . import (
     db,
     serialize_entry,
@@ -133,20 +133,6 @@ def build_week_summary(session: Session, week_key: str) -> dict[str, Any]:
             .order_by(DailyEntry.date)
         )
     )
-    answers = list(
-        session.scalars(
-            select(PromptAnswer)
-            .where(and_(PromptAnswer.entry_date >= start, PromptAnswer.entry_date <= end, PromptAnswer.answer != ""))
-            .order_by(PromptAnswer.entry_date, PromptAnswer.id)
-        )
-    )
-    memos = list(
-        session.scalars(
-            select(QuickMemo)
-            .where(and_(QuickMemo.entry_date >= start, QuickMemo.entry_date <= end))
-            .order_by(QuickMemo.entry_date, QuickMemo.created_at)
-        )
-    )
     week_tasks = list(
         session.scalars(
             select(Task)
@@ -156,48 +142,50 @@ def build_week_summary(session: Session, week_key: str) -> dict[str, Any]:
                     and_(Task.scheduled_date >= start, Task.scheduled_date <= end),
                 )
             )
-            .order_by(Task.status, Task.scheduled_date, Task.id)
+            .order_by(Task.status, Task.scheduled_date, Task.is_mit.desc(), Task.mit_rank.asc().nulls_last(), Task.id)
         )
     )
     plan = session.get(WeeklyPlan, week_key)
     review = session.get(WeeklyReview, week_key)
 
     entries_by_date = {e.date: e for e in entries}
-    answers_by_date: dict[str, list[dict[str, str]]] = {}
-    for a in answers:
-        answers_by_date.setdefault(a.entry_date, []).append(
-            {"slot": a.slot, "question": a.question_snapshot, "answer": a.answer}
-        )
-    memos_by_date: dict[str, list[str]] = {}
-    for m in memos:
-        memos_by_date.setdefault(m.entry_date, []).append(m.content)
-
-    moods = [e.mood for e in entries if e.mood is not None]
-    energies = [e.energy for e in entries if e.energy is not None]
     completed_tasks = [t for t in week_tasks if t.status == "done"]
+    mit_tasks = [t for t in week_tasks if t.is_mit and t.scheduled_date is not None and start <= t.scheduled_date <= end]
+    mit_done = [t for t in mit_tasks if t.status == "done"]
+    dev_tasks = [t for t in week_tasks if (t.category or "dev") == "dev"]
+    dev_done = [t for t in dev_tasks if t.status == "done"]
+    inshi_tasks = [t for t in week_tasks if (t.category or "dev") == "inshi"]
+    inshi_done = [t for t in inshi_tasks if t.status == "done"]
     written_days = {
         d
         for d in dates
         if (
-            (d in entries_by_date and (entries_by_date[d].body_md.strip() or entries_by_date[d].mood is not None))
-            or d in answers_by_date
-            or d in memos_by_date
+            d in entries_by_date
+            and (
+                entries_by_date[d].brain_dump_md.strip()
+                or entries_by_date[d].ywt_y.strip()
+                or entries_by_date[d].ywt_w.strip()
+                or entries_by_date[d].ywt_t.strip()
+            )
         )
     }
 
     daily_highlights = []
     for d in dates:
         entry = entries_by_date.get(d)
-        day_answers = answers_by_date.get(d, [])
-        day_memos = memos_by_date.get(d, [])
-        if entry is None and not day_answers and not day_memos:
+        if entry is None:
+            continue
+        if not (
+            entry.brain_dump_md.strip()
+            or entry.ywt_y.strip()
+            or entry.ywt_w.strip()
+            or entry.ywt_t.strip()
+        ):
             continue
         daily_highlights.append(
             {
                 "date": d,
                 "entry": serialize_entry(entry, d),
-                "answers": day_answers,
-                "memos": day_memos,
             }
         )
 
@@ -209,11 +197,14 @@ def build_week_summary(session: Session, week_key: str) -> dict[str, Any]:
         "tasks": [serialize_task(t) for t in week_tasks],
         "stats": {
             "written_days": len(written_days),
-            "avg_mood": round(sum(moods) / len(moods), 1) if moods else None,
-            "avg_energy": round(sum(energies) / len(energies), 1) if energies else None,
             "tasks_done": len(completed_tasks),
             "tasks_total": len(week_tasks),
-            "memo_count": len(memos),
+            "mit_done": len(mit_done),
+            "mit_total": len(mit_tasks),
+            "dev_done": len(dev_done),
+            "dev_total": len(dev_tasks),
+            "inshi_done": len(inshi_done),
+            "inshi_total": len(inshi_tasks),
         },
         "daily_highlights": daily_highlights,
     }

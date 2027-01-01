@@ -21,7 +21,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def serve(folder: Path, port: int, dist: Path) -> None:
+    import json
+
     sys.path.insert(0, str(ROOT))
+    # Isolate external read-only data directories for smoke testing
+    study_dir = folder / "study"
+    study_dir.mkdir(parents=True, exist_ok=True)
+    (study_dir / "progress.json").write_text(
+        json.dumps(
+            {
+                "updated_at": int(time.time() * 1000),
+                "items": {
+                    "v2:drill:m1#1.1": "done",
+                    "v2:drill:m1#1.2": "review",
+                    "past#H21-P1": "review",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    kulms_dir = folder / "kulms"
+    (kulms_dir / ".kulms").mkdir(parents=True, exist_ok=True)
+    (kulms_dir / ".kulms" / "sites.json").write_text(
+        json.dumps({"version": 1, "sites": [{"id": "s1", "title": "統計力学", "dir": "stat_mech"}]}),
+        encoding="utf-8",
+    )
+    (kulms_dir / ".kulms" / "manifest.json").write_text(
+        json.dumps({"version": 1, "files": {"stat_mech/lecture01.pdf": {"remote": "2027-01-01", "local": time.time() - 300}}}),
+        encoding="utf-8",
+    )
+    os.environ["STUDY_DATA_DIR"] = str(study_dir)
+    os.environ["KULMS_DATA_DIR"] = str(kulms_dir)
+
     import uvicorn
     from journal.config import Settings
     from journal.main import create_app
@@ -87,55 +118,58 @@ def run_smoke(artifacts: Path, dist: Path) -> None:
                 page.on("pageerror", lambda exc: console_errors.append(str(exc)))
 
                 page.goto(base_url, wait_until="networkidle")
-                page.get_by_text("毎日の質問").wait_for(timeout=10000)
+                page.get_by_text("1. エクスプレッシブ・ライティング（朝の書き出し）").wait_for(timeout=10000)
 
-                # Fill mood, prompt answer, free diary, quick memo, schedule event, and ToDo
-                page.locator("section").filter(has_text="気分").get_by_role("button", name="4").first.click()
-                page.get_by_placeholder("ひとことでもOK…").first.fill("朝の30分で学習の土台を作る")
-                page.get_by_placeholder("自由に書いてください（Markdown対応：# 見出し、- 箇条書き など）").fill(
-                    "## 今日のメモ\n- シンプルな手帳を自分で育てていくのが楽しい"
+                # Ensure removed sections are gone
+                assert page.get_by_text("毎日の質問").count() == 0
+                assert page.get_by_text("ネタ帳").count() == 0
+                assert page.get_by_text("ひとことメモ").count() == 0
+
+                # 1. Expressive writing + MIT + Calendar deadline
+                page.get_by_label("1. エクスプレッシブ・ライティング（朝の書き出し）").fill(
+                    "年始なので開発と院試の優先順位を整えたい。"
                 )
-                page.get_by_placeholder("日中の気づきやSNS・プロダクト案をサッと記録…").fill("夕方に15分散歩して頭をリセットした")
-                page.get_by_role("button", name="記録", exact=True).click()
-                page.get_by_text("夕方に15分散歩して頭をリセットした").wait_for()
+                page.get_by_label("今日の MIT タスク名").fill("朝スッキリ型の動作を確認する")
+                page.get_by_role("button", name="MIT 追加").click()
+                page.get_by_text("朝スッキリ型の動作を確認する").wait_for()
 
-                page.get_by_placeholder("今日やることを追加…").fill("設計メモをレビューする")
-                page.get_by_label("ToDoを追加").click()
-                page.get_by_text("設計メモをレビューする").wait_for()
+                # Register a deadline on the calendar
+                page.get_by_role("button", name="登録", exact=True).click()
+                page.get_by_role("button", name="締め切り", exact=True).click()
+                page.get_by_label("予定・締め切りのタイトル").fill("院試願書提出")
+                page.get_by_role("button", name="カレンダーに登録").click()
+                page.get_by_text("院試願書提出").first.wait_for()
 
                 page.screenshot(path=str(artifacts / "01-desktop-today.png"), full_page=True)
 
-                # Open AI Wall-bouncing chat & stream reply + summarize
+                # 2. AI Wall-bouncing referencing expressive writing -> extract MIT & reflect YWT
                 page.get_by_role("button", name="AI 壁打ち").click()
-                page.get_by_placeholder("思いついたことを気軽に書いて壁打ち… (Enter で送信)").fill("今日の振り返りを手伝って")
+                page.get_by_label("壁打ちメッセージ入力").fill("書き出しを整理して MIT と YWT を決めたい")
                 page.get_by_label("送信").click()
                 page.get_by_text("よい気づきですね").wait_for(timeout=10000)
-                page.get_by_role("button", name="要約・ToDo抽出").click()
-                page.get_by_text("抽出された ToDo 候補").wait_for(timeout=10000)
+                page.locator("button", has_text="MIT 候補を抽出").last.click()
+                page.get_by_text("抽出された MIT 候補").wait_for(timeout=10000)
+                page.get_by_role("button", name="YWT に反映").click()
+                page.get_by_text("YWT 欄へ下書きを反映しました").wait_for(timeout=10000)
                 page.screenshot(path=str(artifacts / "02-desktop-chat.png"), full_page=True)
 
-                # Plan tab: study plan & goal
+                # 3. Plan tab: study plan & goal
                 page.get_by_role("button", name="計画", exact=True).click()
-                page.get_by_text("設計メモをレビューする").wait_for(timeout=10000)
+                page.get_by_text("朝スッキリ型の動作を確認する").wait_for(timeout=10000)
                 page.get_by_placeholder("例：英語リーディング毎日30分 / TypeScript設計の復習").fill("FastAPIとReactで個人ツールを作る")
                 page.get_by_role("button", name="+30分").click()
                 page.get_by_text("保存済み").wait_for(timeout=10000)
                 page.get_by_role("button", name="目標を追加").click()
-                page.get_by_placeholder("達成したい目標（例：資格試験に合格する）").fill("毎日日記を100日続ける")
+                page.get_by_placeholder("達成したい目標（例：資格試験に合格する）").fill("毎日朝スッキリ型を続ける")
                 page.get_by_role("button", name="保存", exact=True).click()
-                page.get_by_text("毎日日記を100日続ける").wait_for()
-                assert page.get_by_placeholder("例：英語リーディング毎日30分 / TypeScript設計の復習").input_value() == "FastAPIとReactで個人ツールを作る"
+                page.get_by_text("毎日朝スッキリ型を続ける").wait_for()
                 page.screenshot(path=str(artifacts / "03-desktop-plan.png"), full_page=True)
 
-                # Stock tab
-                page.get_by_role("button", name="ネタ帳", exact=True).click()
-                page.get_by_text("ネタ帳（プロダクト案・SNS・気づき）").wait_for(timeout=10000)
-                page.screenshot(path=str(artifacts / "03b-desktop-stock.png"), full_page=True)
-
-                # Review tab: KPT & AI weekly feedback
+                # 4. Review tab: KPT draft, bundle W article, & AI weekly feedback
                 page.get_by_role("button", name="振り返り", exact=True).click()
-                page.get_by_text("朝の30分で学習の土台を作る").wait_for(timeout=10000)
-                page.get_by_placeholder("うまくいった習慣や学習の進め方…").fill("朝に1行でも書く習慣がついてきた")
+                page.get_by_text("今週の学び（W）を束ねて Portfolio 記事化").wait_for(timeout=10000)
+                page.get_by_role("button", name="YWT から KPT 下書き生成").click()
+                page.get_by_text("開発×院試バランス：").wait_for(timeout=10000)
                 page.get_by_role("button", name="今週のフィードバックを生成").click()
                 page.get_by_text("今週よかった点").wait_for(timeout=10000)
                 page.screenshot(path=str(artifacts / "04-desktop-review.png"), full_page=True)
@@ -147,7 +181,9 @@ def run_smoke(artifacts: Path, dist: Path) -> None:
                 mobile = browser.new_context(extra_http_headers={"X-Irom-Token": "a" * 64}, viewport={"width": 390, "height": 844}, has_touch=True)
                 mpage = mobile.new_page()
                 mpage.goto(base_url, wait_until="networkidle")
-                mpage.get_by_text("毎日の質問").wait_for(timeout=10000)
+                mpage.get_by_text("1. エクスプレッシブ・ライティング（朝の書き出し）").wait_for(timeout=10000)
+                overflow = mpage.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
+                assert not overflow, "Horizontal overflow detected on 390px viewport"
                 mpage.screenshot(path=str(artifacts / "05-mobile-today.png"), full_page=True)
                 mobile.close()
                 browser.close()

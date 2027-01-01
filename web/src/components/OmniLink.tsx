@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Workflow } from 'lucide-react'
 import { api, type Task } from '../api'
+import { todayISO } from '../dates'
 
 const WORKSPACE_ORIGIN_KEY = 'journal.omni.origin'
 const PORTFOLIO_ORIGIN_KEY = 'journal.portfolio.origin'
@@ -171,11 +172,13 @@ export function OmniResult() {
   const dialog = useRef<HTMLDialogElement>(null)
   const [task, setTask] = useState<Task>()
   const [error, setError] = useState('')
+  const [appendYwt, setAppendYwt] = useState(true)
   const [query] = useState(() =>
     location.hash.startsWith('#/omni-result?') ? new URLSearchParams(location.hash.slice('#/omni-result?'.length)) : null,
   )
   const project = query?.get('project')
   const run = query?.get('run')
+  const summary = (query?.get('summary') || '').trim().slice(0, 200)
   useEffect(() => {
     if (!query) return
     dialog.current?.showModal()
@@ -197,12 +200,17 @@ export function OmniResult() {
     history.replaceState(null, '', location.pathname)
     dialog.current?.close()
   }
+  const targetDate = task?.scheduled_date || todayISO()
   async function save(done: boolean) {
     if (!task || !run) return
     try {
       await api.updateTask(task.id, { omni_run: run, ...(done ? { status: 'done' as const } : {}) })
+      if (appendYwt) {
+        const line = `- [Workspace] ${project}: ${task.title}${summary ? ` — ${summary}` : ''}`
+        await api.appendYwtLine(targetDate, 'y', line)
+      }
       close()
-      location.reload()
+      window.dispatchEvent(new CustomEvent('journal:refresh', { detail: { date: targetDate } }))
     } catch (e) {
       setError((e as Error).message)
     }
@@ -214,6 +222,18 @@ export function OmniResult() {
       <p className="break-all text-xs text-muted">
         {project} / {run}（{query.get('status')}）
       </p>
+      {summary && <p className="mt-2 break-words rounded-lg border border-border bg-raised/50 p-2 text-xs text-fg">{summary}</p>}
+      {task && (
+        <label className="mt-3 flex items-center gap-2 text-xs text-fg">
+          <input
+            type="checkbox"
+            checked={appendYwt}
+            onChange={(e) => setAppendYwt(e.target.checked)}
+            className="h-4 w-4 rounded border-border"
+          />
+          <span>{targetDate} の YWT「Y（やったこと）」に 1 行追記する</span>
+        </label>
+      )}
       {error && (
         <p role="alert" className="text-danger">
           {error}

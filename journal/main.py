@@ -17,7 +17,6 @@ from .auth import Auth, ProxyGate, OriginCheck, SecurityHeaders, require_user
 from .auth import router as auth_router
 from .config import ROOT, Settings, get_settings
 from .db import make_engine, migrate, session_dependency
-from .prompts_seed import seed_default_prompts
 from .providers.registry import Registry
 
 WEB_DIST = ROOT / "web" / "dist"
@@ -61,8 +60,6 @@ def create_app(
         sessions = sessionmaker(engine, expire_on_commit=False)
         app.state.sessions = sessions
         app.state.get_session = session_dependency(sessions)
-        with sessions.begin() as session:
-            seed_default_prompts(session)
         try:
             yield
         finally:

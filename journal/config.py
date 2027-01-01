@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     local_openai_base_url: str | None = None
     local_openai_api_key: SecretStr | None = None
 
+    # Subscription CLIs (opt-in; uses each CLI's own local login without reading credentials)
+    journal_allow_codex_subscription: bool = False
+    journal_allow_claude_subscription: bool = False
+    journal_allow_agy: bool = False
+
     journal_default_provider: str = ""
     journal_default_model: str = ""
     journal_providers: str = ""
@@ -47,6 +52,9 @@ class Settings(BaseSettings):
     journal_models_openrouter: str = ""
     journal_models_ollama: str = ""
     journal_models_local: str = ""
+    journal_models_codex_cli: str = ""
+    journal_models_claude_cli: str = ""
+    journal_models_agy_cli: str = ""
 
     @field_validator("journal_data_dir", mode="before")
     @classmethod

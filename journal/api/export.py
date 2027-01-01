@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import io
 import zipfile
-from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ..dates import parse_date
-from ..models import DailyEntry, Goal, PromptAnswer, QuickMemo, ScheduleEvent, Task, WeeklyPlan, WeeklyReview
+from ..models import DailyEntry, Goal, ScheduleEvent, Task, WeeklyPlan, WeeklyReview
 from . import db
 
 router = APIRouter(prefix="/api")
@@ -21,55 +20,45 @@ router = APIRouter(prefix="/api")
 
 def render_day_markdown(session: Session, date_str: str) -> str:
     entry = session.get(DailyEntry, date_str)
-    answers = list(
-        session.scalars(
-            select(PromptAnswer)
-            .where(and_(PromptAnswer.entry_date == date_str, PromptAnswer.answer != ""))
-            .order_by(PromptAnswer.id)
-        )
-    )
-    memos = list(
-        session.scalars(
-            select(QuickMemo).where(QuickMemo.entry_date == date_str).order_by(QuickMemo.created_at)
-        )
-    )
     tasks = list(
-        session.scalars(select(Task).where(Task.scheduled_date == date_str).order_by(Task.status, Task.id))
+        session.scalars(
+            select(Task)
+            .where(Task.scheduled_date == date_str)
+            .order_by(Task.is_mit.desc(), Task.mit_rank.asc().nulls_last(), Task.status, Task.id)
+        )
     )
     events = list(
         session.scalars(
-            select(ScheduleEvent).where(ScheduleEvent.entry_date == date_str).order_by(ScheduleEvent.start_time)
+            select(ScheduleEvent)
+            .where(ScheduleEvent.entry_date == date_str)
+            .order_by(ScheduleEvent.kind.desc(), ScheduleEvent.start_time, ScheduleEvent.id)
         )
     )
 
     lines: list[str] = [f"# {date_str}"]
-    if entry and (entry.mood is not None or entry.energy is not None):
-        lines.append(f"- 気分: {entry.mood or '-'}/5 / エネルギー: {entry.energy or '-'}/5")
+    if entry and entry.brain_dump_md.strip():
+        lines.append("\n## 朝の書き出し")
+        lines.append(entry.brain_dump_md.strip())
     if events:
-        lines.append("\n## 予定")
+        lines.append("\n## 予定・締め切り")
         for e in events:
+            prefix = "[締切] " if (e.kind or "event") == "deadline" else ""
             t = "終日" if e.all_day else f"{e.start_time or ''}-{e.end_time or ''}".strip("-")
-            lines.append(f"- {t + ' ' if t else ''}{e.title}" + (f" ({e.note})" if e.note else ""))
+            lines.append(f"- {prefix}{t + ' ' if t else ''}{e.title}" + (f" ({e.note})" if e.note else ""))
     if tasks:
-        lines.append("\n## ToDo")
-        for t in tasks:
+        lines.append("\n## 今日のMIT")
+        for idx, t in enumerate(tasks, start=1):
             mark = "x" if t.status == "done" else " "
-            lines.append(f"- [{mark}] {t.title}")
-    if answers:
-        lines.append("\n## 今日の質問")
-        for a in answers:
-            lines.append(f"### {a.question_snapshot}\n{a.answer.strip()}")
-    if entry and entry.body_md.strip():
-        lines.append("\n## 日記")
-        lines.append(entry.body_md.strip())
-    if memos:
-        lines.append("\n## ひとことメモ")
-        for m in memos:
-            hhmm = datetime.fromtimestamp(m.created_at / 1000, tz=timezone.utc).astimezone().strftime("%H:%M")
-            lines.append(f"- `{hhmm}` {m.content.strip()}")
-    if entry and entry.ai_summary.strip():
-        lines.append("\n## AIまとめ")
-        lines.append(entry.ai_summary.strip())
+            rank = t.mit_rank or idx
+            lines.append(f"{rank}. [{mark}] ({t.category}) {t.title}")
+    if entry and (entry.ywt_y.strip() or entry.ywt_w.strip() or entry.ywt_t.strip()):
+        lines.append("\n## 夜のYWT")
+        if entry.ywt_y.strip():
+            lines.append(f"### Y（やったこと）\n{entry.ywt_y.strip()}")
+        if entry.ywt_w.strip():
+            lines.append(f"### W（わかったこと・気づき）\n{entry.ywt_w.strip()}")
+        if entry.ywt_t.strip():
+            lines.append(f"### T（次にやること）\n{entry.ywt_t.strip()}")
     return "\n".join(lines).strip() + "\n"
 
 
@@ -90,8 +79,6 @@ def export_all_markdown(session: Session = Depends(db)) -> StreamingResponse:
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         all_dates = sorted(
             set(session.scalars(select(DailyEntry.date)))
-            | set(session.scalars(select(PromptAnswer.entry_date)))
-            | set(session.scalars(select(QuickMemo.entry_date)))
             | set(session.scalars(select(ScheduleEvent.entry_date)))
             | {d for d in session.scalars(select(Task.scheduled_date)) if d}
         )
@@ -153,35 +140,24 @@ def search(q: str = Query(min_length=1, max_length=120), session: Session = Depe
 
     entries = session.scalars(
         select(DailyEntry)
-        .where(or_(DailyEntry.body_md.ilike(like), DailyEntry.ai_summary.ilike(like)))
+        .where(
+            or_(
+                DailyEntry.brain_dump_md.ilike(like),
+                DailyEntry.ywt_y.ilike(like),
+                DailyEntry.ywt_w.ilike(like),
+                DailyEntry.ywt_t.ilike(like),
+            )
+        )
         .order_by(DailyEntry.date.desc())
         .limit(25)
     )
     for e in entries:
-        snippet = e.body_md if needle.lower() in e.body_md.lower() else e.ai_summary
-        results.append({"kind": "diary", "date": e.date, "title": f"{e.date} の日記", "snippet": snippet[:220]})
-
-    answers = session.scalars(
-        select(PromptAnswer)
-        .where(or_(PromptAnswer.answer.ilike(like), PromptAnswer.question_snapshot.ilike(like)))
-        .order_by(PromptAnswer.entry_date.desc())
-        .limit(25)
-    )
-    for a in answers:
-        results.append(
-            {
-                "kind": "prompt",
-                "date": a.entry_date,
-                "title": a.question_snapshot,
-                "snippet": a.answer[:220],
-            }
+        needle_low = needle.lower()
+        snippet = next(
+            (text for text in (e.ywt_w, e.ywt_y, e.ywt_t, e.brain_dump_md) if needle_low in text.lower()),
+            e.ywt_w or e.brain_dump_md,
         )
-
-    memos = session.scalars(
-        select(QuickMemo).where(QuickMemo.content.ilike(like)).order_by(QuickMemo.entry_date.desc()).limit(25)
-    )
-    for m in memos:
-        results.append({"kind": "memo", "date": m.entry_date, "title": "ひとことメモ", "snippet": m.content[:220]})
+        results.append({"kind": "diary", "date": e.date, "title": f"{e.date} の記録", "snippet": snippet[:220]})
 
     tasks = session.scalars(
         select(Task)
@@ -197,6 +173,22 @@ def search(q: str = Query(min_length=1, max_length=120), session: Session = Depe
                 "week_key": t.week_key,
                 "title": t.title,
                 "snippet": t.notes[:200] or ("完了" if t.status == "done" else "未完了"),
+            }
+        )
+
+    events = session.scalars(
+        select(ScheduleEvent)
+        .where(or_(ScheduleEvent.title.ilike(like), ScheduleEvent.note.ilike(like)))
+        .order_by(ScheduleEvent.entry_date.desc())
+        .limit(20)
+    )
+    for ev in events:
+        results.append(
+            {
+                "kind": "event",
+                "date": ev.entry_date,
+                "title": ("締切: " if (ev.kind or "event") == "deadline" else "") + ev.title,
+                "snippet": ev.note[:200] or (ev.start_time or "終日"),
             }
         )
 

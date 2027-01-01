@@ -29,6 +29,14 @@ SECTIONS = (
     ("research", "研究準備", "v2:research:"),
     ("intern", "インターン準備", "v2:intern:"),
 )
+PREP_UNLOCK_DATE = "2027-09-01"
+HIDDEN_PREP_SECTIONS = frozenset({"research", "intern"})
+
+
+def _visible_sections() -> tuple[tuple[str, str, str], ...]:
+    if _today_iso() < PREP_UNLOCK_DATE:
+        return tuple(s for s in SECTIONS if s[0] not in HIDDEN_PREP_SECTIONS)
+    return SECTIONS
 
 SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 MAX_REASONABLE_EPOCH_SEC = 4_102_444_800  # 2100-01-01T00:00:00Z
@@ -108,12 +116,13 @@ def parse_study_item(item_key: str) -> dict[str, str] | None:
 
 
 def collect_review_items(items: dict[str, str], limit: int = 20) -> list[dict[str, str]]:
+    allowed = {s[0] for s in _visible_sections()}
     out: list[dict[str, str]] = []
     for key in sorted(items.keys()):
         if items[key] != "review":
             continue
         parsed = parse_study_item(key)
-        if parsed:
+        if parsed and parsed["section"] in allowed:
             out.append(parsed)
         if len(out) >= limit:
             break
@@ -302,7 +311,7 @@ def study_summary() -> dict[str, Any]:
     sections: list[dict[str, Any]] = []
     total_done = 0
     total_review = 0
-    for key, label, prefix in SECTIONS:
+    for key, label, prefix in _visible_sections():
         done = 0
         review = 0
         for item_key, state in items.items():

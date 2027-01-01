@@ -852,6 +852,55 @@ export function TodayView({
         </div>
       )}
 
+      {/* Active Goals & Rules Reminder Strip */}
+      {readyData && readyData.active_goals.length > 0 && (
+        <section
+          aria-label="方針・決めごとリマインド"
+          className="rounded-2xl border border-border bg-surface px-4 py-3"
+        >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
+              <Flag className="h-3.5 w-3.5 text-accent" />
+              <span>方針・決めごとリマインド</span>
+            </div>
+            <button
+              type="button"
+              onClick={onGoToPlan}
+              className="inline-flex items-center gap-0.5 text-[11px] font-medium text-muted hover:text-fg"
+            >
+              <span>編集</span>
+              <ArrowRight className="h-3 w-3" />
+            </button>
+          </div>
+          <ul className="space-y-1.5">
+            {readyData.active_goals.map((g) => (
+              <li key={g.id} className="rounded-lg border border-border bg-bg px-3 py-2 text-xs">
+                {g.description.trim() ? (
+                  <details>
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-fg">
+                      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{g.title}</span>
+                      {g.target_date && (
+                        <span className="ir-num shrink-0 font-mono text-[11px] text-muted">〜{g.target_date}</span>
+                      )}
+                    </summary>
+                    <p className="mt-1.5 whitespace-pre-wrap break-words border-t border-border pt-1.5 text-[11px] leading-relaxed text-muted [overflow-wrap:anywhere]">
+                      {g.description}
+                    </p>
+                  </details>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 font-medium text-fg">
+                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{g.title}</span>
+                    {g.target_date && (
+                      <span className="ir-num shrink-0 font-mono text-[11px] text-muted">〜{g.target_date}</span>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {loading || !readyData ? (
         <div className="rounded-2xl border border-border bg-surface p-8 text-center text-sm text-muted">
           読み込み中…
